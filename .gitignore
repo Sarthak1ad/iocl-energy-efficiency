@@ -1,8 +1,8 @@
 # =============================================================================
-# IOCL Guwahati Refinery EII & Throughput Portal - .gitignore
+# IOCL Guwahati Refinery EII & Throughput Portal
 # =============================================================================
 
-# Proprietary IOCL Excel workbooks, PHD data exports & candidate/audit sheets
+# Proprietary Excel workbooks and PHD data exports
 *.xlsm
 *.xlsx
 *.xls
@@ -10,25 +10,26 @@
 .~lock.*
 ~$*
 
-# Large SQL bulk data dumps
+# Private database dumps and bulk data
 sql/data/
 *.dump
 *.sql.gz
 
-# Environment variables, database credentials & secrets
+# Environment variables and secrets
 .env
 .env.*
+!.env.example
 *.pem
 *.key
 secrets.*
 config/secrets.*
 
-# Logs & temporary files
+# Logs and temporary files
 logs/
 *.log
 *.tmp
 
-# Python environments & caches
+# Python environments and caches
 __pycache__/
 *.py[cod]
 *$py.class
@@ -39,8 +40,20 @@ env/
 .mypy_cache/
 .ruff_cache/
 
-# IDE & OS files
+# IDE and OS files
 .vscode/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Build and test artifacts
+htmlcov/
+.coverage
+dist/
+build/
+*.egg-info/
+
+# Local database and application files
+*.sqlite3
+*.db
+.streamlit/secrets.tomlwed
