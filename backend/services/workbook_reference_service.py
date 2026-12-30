@@ -81,3 +81,29 @@ def load_fuel_flare_excel_snapshot() -> dict:
         "cells": cells,
         "formulas": formulas,
     }
+
+
+@lru_cache(maxsize=16)
+def load_sheet_cells_snapshot(sheet_name: str, coords: tuple[str, ...]) -> dict[str, Any]:
+    """Read-only cached lookup of specific cell values from any worksheet."""
+    wb_path = get_workbook_path()
+    if not wb_path.exists():
+        return {}
+    wb_v = openpyxl.load_workbook(wb_path, read_only=True, data_only=True)
+    if sheet_name not in wb_v.sheetnames:
+        wb_v.close()
+        return {}
+    ws = wb_v[sheet_name]
+    target_rc = {}
+    for c in coords:
+        col_s = "".join(ch for ch in c if ch.isalpha())
+        row_i = int("".join(ch for ch in c if ch.isdigit()))
+        target_rc[(row_i, openpyxl.utils.column_index_from_string(col_s))] = c
+    max_r = max((r for r, _ in target_rc), default=1)
+    out = {}
+    for ri, row in enumerate(ws.iter_rows(min_row=1, max_row=max_r, values_only=True), 1):
+        for (tr, tc), coord in target_rc.items():
+            if tr == ri and tc <= len(row):
+                out[coord] = row[tc - 1]
+    wb_v.close()
+    return out
