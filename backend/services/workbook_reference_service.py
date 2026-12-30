@@ -83,7 +83,7 @@ def load_fuel_flare_excel_snapshot() -> dict:
     }
 
 
-@lru_cache(maxsize=16)
+@lru_cache(maxsize=64)
 def load_sheet_cells_snapshot(sheet_name: str, coords: tuple[str, ...]) -> dict[str, Any]:
     """Read-only cached lookup of specific cell values from any worksheet."""
     wb_path = get_workbook_path()
