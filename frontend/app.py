@@ -48,11 +48,10 @@ with c2:
         "covering all 25 inventoried tables (`T01`–`T25`)."
     )
 with c3:
-    st.markdown("### Tier 3 — Daily E&L Report")
+    st.markdown("### Tier 3 & 4 — E&L Reports & Final Reporting")
     st.write(
-        "Complete `Daily E&L report` reproducing all 20 report sections (`D3-01`–`D3-20`): "
-        "Energy Parameters, Fuel & SRFT, MBN/EII, Flare, NG, Utilities, Steam Balance, "
-        "Preheat, Condensate, Furnace Performance, Air Balance, and HP Venting."
+        "Unified 7-tab module (`Daily E&L Report`, `Daily EII`, `Cumm MBNEII`, `RHQ ENCON DOR`, "
+        "`GR ENCON DOR`, `TPS DOR`, `Day Wise T'put, MBN, FL, EII`) with integrated Formula Lineage."
     )
 
 st.info("Select a Tier module from the left sidebar to begin.")
