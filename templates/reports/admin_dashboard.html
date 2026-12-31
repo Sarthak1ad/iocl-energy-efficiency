@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block title %}Admin Review & Config | IOCL Portal{% endblock %}
+{% block content %}
+
+<div class="card">
+    <h2 style="margin-top:0; color:var(--navy);">Permitted Reporting Dates Configuration</h2>
+    <form method="post" class="form-row" style="margin-bottom:1rem;">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="add_date">
+        <div>
+            <label style="display:block; font-size:0.8rem; font-weight:600;">Reporting Date</label>
+            <input type="date" name="report_date" required value="2026-12-07">
+        </div>
+        <div>
+            <label style="display:block; font-size:0.8rem; font-weight:600;">Description</label>
+            <input type="text" name="description" placeholder="e.g. 7 December 2026 Reporting Scope" style="min-width:260px;">
+        </div>
+        <button type="submit" class="btn">Enable Date</button>
+    </form>
+
+    <div class="excel-table-wrap">
+        <table class="excel-table">
+            <thead><tr><th>Date</th><th>Description</th><th>Active</th><th>Action</th></tr></thead>
+            <tbody>
+                {% for cfg in configs %}
+                <tr>
+                    <td>{{ cfg.report_date|date:"Y-m-d" }}</td>
+                    <td>{{ cfg.description }}</td>
+                    <td>{{ cfg.is_active|yesno:"Active,Inactive" }}</td>
+                    <td>
+                        <form method="post" style="display:inline;">
+                            {% csrf_token %}
+                            <input type="hidden" name="action" value="toggle_date">
+                            <input type="hidden" name="config_id" value="{{ cfg.id }}">
+                            <button type="submit" class="btn btn-secondary" style="padding:0.25rem 0.6rem;">Toggle</button>
+                        </form>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="card">
+    <h2 style="margin-top:0; color:var(--navy);">Submitted Reports Review</h2>
+    <div class="excel-table-wrap">
+        <table class="excel-table">
+            <thead>
+                <tr>
+                    <th>ID</th><th>Date</th><th>User</th><th>Grid (MWh)</th><th>Notes</th>
+                    <th>Status</th><th>Reviewed By</th><th>Decision</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for sub in submissions %}
+                <tr>
+                    <td>#{{ sub.id }}</td>
+                    <td>{{ sub.report_date|date:"Y-m-d" }}</td>
+                    <td>{{ sub.submitted_by.username }}</td>
+                    <td>{{ sub.manual_grid_mwh }}</td>
+                    <td>{{ sub.notes|default:"—" }}</td>
+                    <td><span class="badge badge-{{ sub.status }}">{{ sub.status }}</span></td>
+                    <td>{% if sub.reviewed_by %}{{ sub.reviewed_by.username }}{% else %}—{% endif %}</td>
+                    <td>
+                        <form method="post" action="{% url 'reports:admin_review' sub.id %}" style="display:flex; gap:0.4rem; align-items:center;">
+                            {% csrf_token %}
+                            <input type="text" name="review_comment" placeholder="Review comment" style="width:150px;">
+                            <button type="submit" name="decision" value="APPROVED" class="btn btn-success" style="padding:0.25rem 0.55rem;">Approve</button>
+                            <button type="submit" name="decision" value="REJECTED" class="btn btn-danger" style="padding:0.25rem 0.55rem;">Reject</button>
+                        </form>
+                    </td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="8">No report submissions yet.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="card">
+    <h2 style="margin-top:0; color:var(--navy);">Audit History</h2>
+    <div class="excel-table-wrap">
+        <table class="excel-table">
+            <thead><tr><th>Timestamp</th><th>Report</th><th>Actor</th><th>Action</th><th>Comment</th></tr></thead>
+            <tbody>
+                {% for log in audit_logs %}
+                <tr>
+                    <td>{{ log.timestamp|date:"Y-m-d H:i:s" }}</td>
+                    <td>#{{ log.submission.id }} ({{ log.submission.report_date|date:"Y-m-d" }})</td>
+                    <td>{{ log.actor.username }}</td>
+                    <td>{{ log.action }}</td>
+                    <td>{{ log.comment|default:"—" }}</td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="5">No audit records yet.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+{% block title %}Daily Report ({{ selected_date }}) | IOCL Portal{% endblock %}
+{% block content %}
+
+<div class="card">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem;">
+        <div>
+            <h2 style="margin:0; color: var(--navy);">Daily E&amp;L &amp; Final Report — {{ selected_date|date:"j F Y" }}</h2>
+            <div style="color: var(--muted); font-size: 0.85rem; margin-top: 0.25rem;">
+                07:00–07:00 Reporting Window
+                {% if phd_min and phd_max %}| MySQL PHD Data: {{ phd_min }} to {{ phd_max }}{% endif %}
+            </div>
+        </div>
+        <div>
+            Status: <span class="badge badge-{{ submission.status }}">{{ submission.status }}</span>
+            {% if submission.review_comment %}
+                <span style="font-size:0.82rem; color:var(--muted); margin-left:0.5rem;">Review: {{ submission.review_comment }}</span>
+            {% endif %}
+        </div>
+    </div>
+
+    <hr style="border:none; border-top:1px solid var(--border); margin: 0.9rem 0;">
+
+    <div class="form-row">
+        <form method="get" style="display:flex; gap:0.5rem; align-items:flex-end;">
+            <div>
+                <label style="display:block; font-size:0.8rem; font-weight:600;">Permitted Reporting Date</label>
+                <select name="date" onchange="this.form.submit()">
+                    {% for d in permitted_dates %}
+                        <option value="{{ d|date:'Y-m-d' }}" {% if d == selected_date %}selected{% endif %}>
+                            {{ d|date:"j F Y" }} ({{ d|date:"Y-m-d" }})
+                        </option>
+                    {% endfor %}
+                </select>
+            </div>
+        </form>
+
+        <form method="post" style="display:flex; gap:0.75rem; flex-wrap:wrap; align-items:flex-end;">
+            {% csrf_token %}
+            <div>
+                <label style="display:block; font-size:0.8rem; font-weight:600;">132 KV Grid Import (MWh/day, I46)</label>
+                <input type="number" step="0.01" name="manual_grid_mwh" value="{{ submission.manual_grid_mwh }}"
+                       {% if submission.status == 'APPROVED' %}disabled{% endif %}>
+            </div>
+            <div>
+                <label style="display:block; font-size:0.8rem; font-weight:600;">Remarks / Notes</label>
+                <input type="text" name="notes" value="{{ submission.notes }}" placeholder="Optional operator remarks"
+                       style="min-width:240px;" {% if submission.status == 'APPROVED' %}disabled{% endif %}>
+            </div>
+            {% if submission.status != 'APPROVED' %}
+                <button type="submit" name="action" value="save" class="btn btn-secondary">Save Draft</button>
+                <button type="submit" name="action" value="submit" class="btn">Submit for Approval</button>
+            {% endif %}
+        </form>
+    </div>
+</div>
+
+<div class="kpi-grid">
+    {% for kpi in kpi_cards %}
+        <div class="kpi-card">
+            <div class="kpi-label">{{ kpi.label }}</div>
+            <div class="kpi-value">{{ kpi.value }}</div>
+            <div class="kpi-uom">{{ kpi.uom }}</div>
+        </div>
+    {% endfor %}
+</div>
+
+<div class="card">
+    <div class="tab-bar">
+        <button type="button" class="tab-btn active" onclick="openTab('tab_daily_el', this)">Daily E&amp;L Report</button>
+        {% for tab in final_report_tabs %}
+            <button type="button" class="tab-btn" onclick="openTab('tab_{{ tab.key }}', this)">{{ tab.label }}</button>
+        {% endfor %}
+    </div>
+
+    <div id="tab_daily_el" class="tab-panel active">
+        {% for tbl in daily_el_tables %}
+            <h4 style="margin: 0.9rem 0 0.4rem; color: var(--navy);">{{ tbl.title }} <span style="font-weight:400; color:var(--muted); font-size:0.82rem;">({{ tbl.range }})</span></h4>
+            <div class="excel-table-wrap">
+                <table class="excel-table">
+                    <thead>
+                        <tr>
+                            {% for col in tbl.columns %}<th>{{ col }}</th>{% endfor %}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for row in tbl.rows %}
+                            <tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% endfor %}
+    </div>
+
+    {% for tab in final_report_tabs %}
+        <div id="tab_{{ tab.key }}" class="tab-panel">
+            {% for tbl in tab.tables %}
+                <h4 style="margin: 0.9rem 0 0.4rem; color: var(--navy);">{{ tbl.title }} <span style="font-weight:400; color:var(--muted); font-size:0.82rem;">({{ tbl.range }})</span></h4>
+                <div class="excel-table-wrap">
+                    <table class="excel-table">
+                        <thead>
+                            <tr>{% for col in tbl.columns %}<th>{{ col }}</th>{% endfor %}</tr>
+                        </thead>
+                        <tbody>
+                            {% for row in tbl.rows %}
+                                <tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            {% endfor %}
+        </div>
+    {% endfor %}
+</div>
+
+<script>
+function openTab(tabId, btn) {
+    document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    document.getElementById(tabId).classList.add('active');
+    btn.classList.add('active');
+}
+</script>
+{% endblock %}

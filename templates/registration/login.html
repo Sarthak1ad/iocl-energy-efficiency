@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Login | IOCL Portal{% endblock %}
+{% block content %}
+<div class="card" style="max-width: 420px; margin: 3rem auto;">
+    <h2 style="margin-top:0; color: var(--navy);">Sign In</h2>
+    <p style="color: var(--muted); font-size: 0.9rem;">IOCL EII &amp; Throughput Reporting Portal</p>
+    {% if form.errors %}
+        <div class="alert" style="background:#fee2e2; color:#991b1b;">Invalid username or password.</div>
+    {% endif %}
+    <form method="post">
+        {% csrf_token %}
+        <div style="margin-bottom: 0.8rem;">
+            <label for="id_username" style="display:block; font-weight:600; margin-bottom:0.25rem;">Username</label>
+            <input type="text" name="username" id="id_username" required style="width:100%;">
+        </div>
+        <div style="margin-bottom: 1rem;">
+            <label for="id_password" style="display:block; font-weight:600; margin-bottom:0.25rem;">Password</label>
+            <input type="password" name="password" id="id_password" required style="width:100%;">
+        </div>
+        <button type="submit" class="btn" style="width:100%;">Login</button>
+    </form>
+</div>
+{% endblock %}
