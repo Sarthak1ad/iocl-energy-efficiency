@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block title %}{{ tier_title }} | IOCL Portal{% endblock %}
+{% block content %}
+
+<div class="card">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem;">
+        <div>
+            <h2 style="margin:0; color:var(--navy);">{{ tier_title }} — {{ selected_date|date:"j F Y" }}</h2>
+            <div style="color:var(--muted); font-size:0.85rem; margin-top:0.2rem;">
+                07:00–07:00 Reporting Window |
+                {% if is_admin %}
+                    <span class="badge badge-SUBMITTED">ADMIN MODE — Permitted manual inputs editable inline</span>
+                {% else %}
+                    <span class="badge badge-DRAFT">USER MODE — Read-only</span>
+                {% endif %}
+            </div>
+        </div>
+        <form method="get" style="display:flex; gap:0.5rem; align-items:center;">
+            <input type="hidden" name="sheet" value="{{ active_sheet }}">
+            <label style="font-size:0.82rem; font-weight:600;">Date:</label>
+            <select name="date" onchange="this.form.submit()">
+                {% for d in permitted_dates %}
+                    <option value="{{ d|date:'Y-m-d' }}" {% if d == selected_date %}selected{% endif %}>
+                        {{ d|date:"j F Y" }}
+                    </option>
+                {% endfor %}
+            </select>
+        </form>
+    </div>
+
+    {% if sheets|length > 1 %}
+    <div class="tab-bar" style="margin-top:1rem;">
+        {% for s in sheets %}
+            <a href="?date={{ selected_date|date:'Y-m-d' }}&sheet={{ s|urlencode }}"
+               class="tab-btn {% if s == active_sheet %}active{% endif %}"
+               style="text-decoration:none; display:inline-block;">{{ s }}</a>
+        {% endfor %}
+    </div>
+    {% endif %}
+</div>
+
+{% for tbl in tables %}
+<div class="card">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.5rem;">
+        <h4 style="margin:0; color:var(--navy);">
+            {{ tbl.id }} — {{ tbl.title }}
+            <span style="font-weight:400; color:var(--muted); font-size:0.82rem;">({{ tbl.range }})</span>
+        </h4>
+    </div>
+
+    {% if is_admin %}
+    <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="date" value="{{ selected_date|date:'Y-m-d' }}">
+        <input type="hidden" name="sheet" value="{{ active_sheet }}">
+        <input type="hidden" name="table_id" value="{{ tbl.id }}">
+    {% endif %}
+
+    <div class="excel-table-wrap">
+        <table class="excel-table">
+            <thead>
+                <tr>
+                    {% for col in tbl.columns %}<th>{{ col }}</th>{% endfor %}
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in tbl.rows %}
+                <tr>
+                    {% for cell in row %}
+                        <td {% if cell.modified %}style="background:#fef3c7;" title="{{ cell.modified_info }}"{% endif %}>
+                            {% if is_admin and cell.editable %}
+                                <input type="number" step="any"
+                                       name="cell_{{ cell.cell_key }}"
+                                       value="{{ cell.input_val }}"
+                                       min="{{ cell.min_val }}" max="{{ cell.max_val }}"
+                                       title="{{ cell.label }} ({{ cell.modified_info|default:'Manual Input' }})"
+                                       style="width:110px; padding:0.2rem 0.4rem; border:1px solid #1d4ed8; background:#eff6ff;">
+                            {% else %}
+                                {{ cell.display }}
+                            {% endif %}
+                        </td>
+                    {% endfor %}
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+    {% if is_admin %}
+        {% for row in tbl.rows %}{% for cell in row %}{% if cell.editable %}
+            {% if forloop.first %}{% endif %}
+        {% endif %}{% endfor %}{% endfor %}
+        <div style="margin-top:0.5rem;">
+            <button type="submit" class="btn" style="padding:0.3rem 0.8rem; font-size:0.82rem;">Save {{ tbl.id }} Manual Inputs</button>
+        </div>
+    </form>
+    {% endif %}
+</div>
+{% empty %}
+<div class="card">No tables available for this selection.</div>
+{% endfor %}
+
+{% endblock %}

@@ -7,7 +7,7 @@
     {% if form.errors %}
         <div class="alert" style="background:#fee2e2; color:#991b1b;">Invalid username or password.</div>
     {% endif %}
-    <form method="post">
+    <form method="post" onsubmit="const b=this.querySelector('button[type=submit]'); b.disabled=true; b.innerText='Signing in & loading report...';">
         {% csrf_token %}
         <div style="margin-bottom: 0.8rem;">
             <label for="id_username" style="display:block; font-weight:600; margin-bottom:0.25rem;">Username</label>

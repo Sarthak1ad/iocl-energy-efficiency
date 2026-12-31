@@ -1,6 +1,7 @@
 """Read-only reference extractor for Energy and Loss report Master 2026.xlsm."""
 
 from functools import lru_cache
+import os
 import openpyxl
 
 from config.db_config import get_workbook_path
@@ -51,6 +52,8 @@ def load_daily_el_excel_snapshot() -> dict:
 @lru_cache(maxsize=1)
 def load_fuel_flare_excel_snapshot() -> dict:
     """Load cached values and formulas from 'Fuel and Flare tags ' (2026-12-07) read-only."""
+    if os.getenv("IOCL_SKIP_EXCEL_SNAPSHOT") == "1":
+        return {"available": False, "cells": {}, "formulas": {}}
     wb_path = get_workbook_path()
     if not wb_path.exists():
         return {"available": False, "cells": {}, "formulas": {}}
@@ -86,6 +89,8 @@ def load_fuel_flare_excel_snapshot() -> dict:
 @lru_cache(maxsize=64)
 def load_sheet_cells_snapshot(sheet_name: str, coords: tuple[str, ...]) -> dict[str, Any]:
     """Read-only cached lookup of specific cell values from any worksheet."""
+    if os.getenv("IOCL_SKIP_EXCEL_SNAPSHOT") == "1":
+        return {}
     wb_path = get_workbook_path()
     if not wb_path.exists():
         return {}

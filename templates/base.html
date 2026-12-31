@@ -12,10 +12,23 @@
         <div class="brand">IOCL Guwahati Refinery — EII &amp; Throughput Portal</div>
         <div>
             {% if user.is_authenticated %}
-                <a href="{% url 'reports:daily_report' %}">Daily Report</a>
                 {% if is_admin %}
-                    <a href="{% url 'reports:admin_dashboard' %}">Admin Review</a>
-                    <a href="{% url 'accounts:user_management' %}">Users &amp; Roles</a>
+                    <a href="{% url 'reports:home' %}">Admin Dashboard</a>
+                    <a href="{% url 'reports:tput_sheet' %}">T'Put</a>
+                    <a href="{% url 'reports:tier' 1 %}">Tier 1</a>
+                    <a href="{% url 'reports:tier' 2 %}">Tier 2</a>
+                    <a href="{% url 'reports:tier' 3 %}">Tier 3</a>
+                    <a href="{% url 'reports:tier' 4 %}">Tier 4</a>
+                    <a href="{% url 'accounts:user_management' %}">User Management</a>
+                    <a href="{% url 'reports:admin_config' %}">Configuration</a>
+                    <a href="{% url 'reports:admin_history' %}">Change History</a>
+                {% else %}
+                    <a href="{% url 'reports:home' %}">Daily Reporting</a>
+                    <a href="{% url 'reports:tput_sheet' %}">T'Put</a>
+                    <a href="{% url 'reports:tier' 1 %}">Tier 1</a>
+                    <a href="{% url 'reports:tier' 2 %}">Tier 2</a>
+                    <a href="{% url 'reports:tier' 3 %}">Tier 3</a>
+                    <a href="{% url 'reports:tier' 4 %}">Tier 4</a>
                 {% endif %}
                 <span style="margin-right: 1rem; font-size: 0.85rem; color: #cbd5e1;">
                     {{ user.username }} ({% if is_admin %}ADMIN{% else %}USER{% endif %})
