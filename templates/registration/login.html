@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Login | IOCL Portal{% endblock %}
-{% block content %}
-<div class="card" style="max-width: 420px; margin: 3rem auto;">
+{% block auth_content %}
+<div class="panel" style="max-width: 420px; margin: 4rem auto;">
     <h2 style="margin-top:0; color: var(--navy);">Sign In</h2>
     <p style="color: var(--muted); font-size: 0.9rem;">IOCL EII &amp; Throughput Reporting Portal</p>
     {% if form.errors %}

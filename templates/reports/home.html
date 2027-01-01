@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Home | IOCL Portal{% endblock %}
+{% block content %}
+<div class="panel">
+    <h2 style="margin:0 0 0.3rem; color:var(--navy); font-size:1.15rem;">IOCL Portal — Clean Django + MySQL Foundation</h2>
+    <p style="margin:0; color:var(--muted); font-size:0.88rem;">
+        Connected to MySQL <code>iocl_energy_portal</code>. Ready for modular rebuild.
+    </p>
+</div>
+
+<div class="panel">
+    <h3 style="margin:0 0 0.6rem; color:var(--navy); font-size:0.98rem;">MySQL Tables ({{ tables|length }})</h3>
+    <table class="excel-table">
+        <thead>
+            <tr><th>Table Name</th><th>Ownership</th><th class="num">Row Count</th></tr>
+        </thead>
+        <tbody>
+            {% for t in tables %}
+            <tr>
+                <td><code>{{ t.table_name }}</code></td>
+                <td>{{ t.ownership }}</td>
+                <td class="num">{{ t.row_count }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}

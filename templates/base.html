@@ -4,50 +4,46 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{% block title %}IOCL EII & Throughput Portal{% endblock %}</title>
+    <title>{% block title %}IOCL Energy &amp; Throughput Portal{% endblock %}</title>
     <link rel="stylesheet" href="{% static 'css/portal.css' %}">
 </head>
 <body>
-    <div class="topbar">
-        <div class="brand">IOCL Guwahati Refinery — EII &amp; Throughput Portal</div>
-        <div>
-            {% if user.is_authenticated %}
-                {% if is_admin %}
-                    <a href="{% url 'reports:home' %}">Admin Dashboard</a>
-                    <a href="{% url 'reports:tput_sheet' %}">T'Put</a>
-                    <a href="{% url 'reports:tier' 1 %}">Tier 1</a>
-                    <a href="{% url 'reports:tier' 2 %}">Tier 2</a>
-                    <a href="{% url 'reports:tier' 3 %}">Tier 3</a>
-                    <a href="{% url 'reports:tier' 4 %}">Tier 4</a>
-                    <a href="{% url 'accounts:user_management' %}">User Management</a>
-                    <a href="{% url 'reports:admin_config' %}">Configuration</a>
-                    <a href="{% url 'reports:admin_history' %}">Change History</a>
-                {% else %}
-                    <a href="{% url 'reports:home' %}">Daily Reporting</a>
-                    <a href="{% url 'reports:tput_sheet' %}">T'Put</a>
-                    <a href="{% url 'reports:tier' 1 %}">Tier 1</a>
-                    <a href="{% url 'reports:tier' 2 %}">Tier 2</a>
-                    <a href="{% url 'reports:tier' 3 %}">Tier 3</a>
-                    <a href="{% url 'reports:tier' 4 %}">Tier 4</a>
-                {% endif %}
-                <span style="margin-right: 1rem; font-size: 0.85rem; color: #cbd5e1;">
-                    {{ user.username }} ({% if is_admin %}ADMIN{% else %}USER{% endif %})
+{% if user.is_authenticated %}
+<div class="app-shell">
+    <aside class="sidebar">
+        <div class="sidebar-brand">IOCL Guwahati Refinery</div>
+        <div class="sidebar-section">Reporting</div>
+        <a href="{% url 'reports:home' %}" class="{% if active_nav == 'home' %}active{% endif %}">Home</a>
+        <a href="{% url 'reports:tput' %}" class="{% if active_nav == 'tput' %}active{% endif %}">T'Put Report</a>
+        {% if is_admin %}
+            <div class="sidebar-section" style="margin-top:0.5rem;">Administration</div>
+            <a href="{% url 'accounts:user_management' %}" class="{% if active_nav == 'user_management' %}active{% endif %}">User Management</a>
+        {% endif %}
+    </aside>
+
+    <div class="main-area">
+        <header class="topbar">
+            <div class="topbar-title">IOCL Energy &amp; Throughput Reporting Portal</div>
+            <div class="topbar-right">
+                <span>{{ user.username }}</span>
+                <span class="badge {% if is_admin %}badge-admin{% else %}badge-user{% endif %}">
+                    {% if is_admin %}ADMIN{% else %}USER{% endif %}
                 </span>
                 <form action="{% url 'accounts:logout' %}" method="post" style="display:inline;">
                     {% csrf_token %}
-                    <button type="submit" class="btn btn-secondary" style="padding: 0.25rem 0.65rem;">Logout</button>
+                    <button type="submit" class="btn btn-secondary" style="padding:0.25rem 0.6rem; font-size:0.8rem;">Logout</button>
                 </form>
-            {% endif %}
-        </div>
+            </div>
+        </header>
+        <main class="content">
+            {% block content %}{% endblock %}
+        </main>
     </div>
-
-    <div class="container">
-        {% if messages %}
-            {% for msg in messages %}
-                <div class="alert">{{ msg }}</div>
-            {% endfor %}
-        {% endif %}
-        {% block content %}{% endblock %}
-    </div>
+</div>
+{% else %}
+<div class="content">
+    {% block auth_content %}{% endblock %}
+</div>
+{% endif %}
 </body>
 </html>

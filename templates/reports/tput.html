@@ -1,0 +1,349 @@
+{% extends "base.html" %}
+{% block title %}T'puts | IOCL Portal{% endblock %}
+{% block content %}
+
+<div class="panel">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem;">
+        <div>
+            <h2 style="margin:0; color:var(--navy); font-size:1.15rem;">T'puts (A2:O21) — {{ report_date|date:"j F Y" }}</h2>
+            <div style="color:var(--muted); font-size:0.8rem; margin-top:0.2rem;">
+                PHD Window: <code>{{ table_data.window_label }}</code> | Formulas evaluated dynamically from MySQL <code>reports_tput_formula</code>.
+            </div>
+        </div>
+        <input type="text" id="tputSearch" placeholder="Search unit or tag..." onkeyup="filterTputRows()" style="padding:0.35rem 0.6rem; border:1px solid var(--border); border-radius:4px; min-width:220px;">
+    </div>
+</div>
+
+{% if messages %}
+    {% for m in messages %}
+        <div class="panel" style="background:#f0fdf4; border-color:#bbf7d0; color:#166534; font-size:0.85rem;">{{ m }}</div>
+    {% endfor %}
+{% endif %}
+
+<div class="panel">
+    {% if is_admin %}
+    <form method="post" action="{% url 'reports:tput_save' %}" id="tputEditForm">
+        {% csrf_token %}
+    {% endif %}
+
+    <div style="overflow-x:auto;">
+        <table class="excel-table" id="tputTable">
+            <thead>
+                <tr>
+                    {% for h in table_data.headers %}
+                        <th>{{ h }}</th>
+                    {% endfor %}
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in table_data.rows %}
+                <tr>
+                    {% for cell in row.cells %}
+                        <td class="{% if cell.is_numeric %}num{% endif %} {% if is_admin and cell.is_formula %}formula-clickable{% endif %}"
+                            data-cell-key="{{ cell.cell_key }}"
+                            style="{% if cell.is_phd %}background:#ecfdf5;{% elif cell.is_formula %}background:#f1f5f9;{% elif is_admin and cell.editable %}background:#eff6ff;{% endif %}"
+                            {% if is_admin %}onclick="handleAdminCellClick(this, event)"{% endif %}>
+                            {% if is_admin and cell.editable %}
+                                <input type="text" name="cell__{{ cell.cell_key }}" value="{{ cell.display }}"
+                                       data-orig="{{ cell.display }}"
+                                       class="tput-inline-input {% if cell.is_numeric %}num{% endif %}"
+                                       style="width:100%; min-width:75px; border:1px solid #93c5fd; background:#fff; padding:0.2rem 0.35rem; border-radius:3px; font-size:0.82rem;">
+                            {% else %}
+                                {{ cell.display }}
+                            {% endif %}
+                        </td>
+                    {% endfor %}
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% if is_admin %}
+        {{ table_data.cell_meta_map|json_script:"tputCellMetaMap" }}
+    {% endif %}
+
+    {% if is_admin %}
+        <div style="margin-top:0.8rem; display:flex; gap:0.6rem; align-items:center; flex-wrap:wrap;">
+            <button type="submit" class="btn">Save</button>
+            <button type="button" class="btn btn-secondary" onclick="cancelTputEdits()">Cancel</button>
+            <span style="font-size:0.78rem; color:var(--muted);">
+                Editable: Design Capacity (K) &amp; Density (M). Click Formula cell (H, L, O) to edit formula. Triple-click any cell to inspect its Universal Cell ID.
+            </span>
+        </div>
+    </form>
+    {% endif %}
+</div>
+
+{% if table_data.anomalies %}
+<div class="panel" style="font-size:0.82rem;">
+    <strong style="color:var(--navy);">Missing Inputs &amp; Workbook Anomalies Observed:</strong>
+    <ul style="margin:0.4rem 0 0 1.1rem; color:var(--muted);">
+        {% for a in table_data.anomalies %}
+            <li>{{ a }}</li>
+        {% endfor %}
+    </ul>
+</div>
+{% endif %}
+
+{% if is_admin %}
+<!-- Formula Editor Modal -->
+<div class="modal-backdrop" id="tputFormulaModal" onclick="if(event.target===this) closeTputFormulaModal()">
+    <div class="modal-card">
+        <div class="modal-header">
+            <div>
+                <div id="tfmTitle" style="font-weight:700;">T'Put Formula Editor</div>
+                <div id="tfmSub" style="font-size:0.75rem; color:#93c5fd;"></div>
+            </div>
+            <button type="button" onclick="closeTputFormulaModal()" style="background:none;border:none;color:#fff;font-size:1.3rem;cursor:pointer;">&times;</button>
+        </div>
+        <div class="modal-body" id="tfmBody"></div>
+    </div>
+</div>
+
+<!-- Three-Click Cell Identity Inspector Modal -->
+<div class="modal-backdrop" id="cellIdInspectorModal" onclick="if(event.target===this) closeCellIdInspector()">
+    <div class="modal-card" style="max-width:540px;">
+        <div class="modal-header">
+            <div>
+                <div style="font-weight:700;">Cell Identity Inspector</div>
+                <div id="cidSub" style="font-size:0.75rem; color:#93c5fd;"></div>
+            </div>
+            <button type="button" onclick="closeCellIdInspector()" style="background:none;border:none;color:#fff;font-size:1.3rem;cursor:pointer;">&times;</button>
+        </div>
+        <div class="modal-body" id="cidBody"></div>
+    </div>
+</div>
+{% endif %}
+
+<script>
+function filterTputRows() {
+    const q = document.getElementById('tputSearch').value.toLowerCase();
+    document.querySelectorAll('#tputTable tbody tr').forEach(tr => {
+        const txt = tr.innerText.toLowerCase();
+        const inps = Array.from(tr.querySelectorAll('input')).map(i => i.value.toLowerCase()).join(' ');
+        tr.style.display = (txt.includes(q) || inps.includes(q)) ? '' : 'none';
+    });
+}
+{% if is_admin %}
+const TPUT_CSRF = "{{ csrf_token }}";
+let _verifiedTput = null;
+let _lastClickedKey = null;
+let _clickCount = 0;
+let _formulaClickTimer = null;
+
+function escH(s) { return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function cancelTputEdits() {
+    document.querySelectorAll('.tput-inline-input').forEach(inp => { inp.value = inp.getAttribute('data-orig') ?? ''; });
+}
+
+document.addEventListener('click', function(ev) {
+    if (!ev.target.closest('#tputTable')) {
+        _lastClickedKey = null;
+        _clickCount = 0;
+    }
+});
+
+function _getCellMeta(td) {
+    const key = td.getAttribute('data-cell-key');
+    if (!key) return null;
+    if (!window._tputMetaCache) {
+        const el = document.getElementById('tputCellMetaMap');
+        window._tputMetaCache = el ? JSON.parse(el.textContent) : {};
+    }
+    return window._tputMetaCache[key] || null;
+}
+
+function handleAdminCellClick(td, ev) {
+    const key = td.getAttribute('data-cell-key');
+    if (_lastClickedKey === key) {
+        _clickCount += 1;
+    } else {
+        _lastClickedKey = key;
+        _clickCount = 1;
+    }
+
+    if (_formulaClickTimer) {
+        clearTimeout(_formulaClickTimer);
+        _formulaClickTimer = null;
+    }
+
+    if (_clickCount >= 3) {
+        _clickCount = 0;
+        _lastClickedKey = null;
+        closeTputFormulaModal();
+        openCellIdInspector(td);
+        return;
+    }
+
+    const m = _getCellMeta(td);
+    if (!m) return;
+    if (m.cell_type === 'FORMULA' || m.is_formula_allowed) {
+        _formulaClickTimer = setTimeout(() => {
+            openTputFormulaModal(td);
+        }, 280);
+    }
+}
+
+function closeCellIdInspector() {
+    document.getElementById('cellIdInspectorModal').classList.remove('open');
+}
+
+function openCellIdInspector(td) {
+    const m = _getCellMeta(td);
+    if (!m) return;
+    document.getElementById('cidSub').textContent = `${m.sheet_name} | ${m.table_name} | Excel ${m.excel_cell}`;
+    const protText = m.is_editable ? 'Editable (Manual Input)' : (m.is_formula_allowed ? 'Formula-Driven (Read-Only Value)' : 'Protected (Read-Only)');
+    document.getElementById('cidBody').innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:center; background:#f8fafc; border:1px solid var(--border); padding:0.55rem 0.75rem; border-radius:6px; margin-bottom:0.75rem;">
+            <div>
+                <div style="font-size:0.7rem; color:var(--muted); font-weight:700; text-transform:uppercase;">Unique Cell ID</div>
+                <code id="cidCopyTarget" style="font-size:0.95rem; font-weight:700; color:var(--navy);">${escH(m.cell_id)}</code>
+            </div>
+            <button type="button" class="btn" id="cidCopyBtn" onclick="copyCellId('${escH(m.cell_id)}')">Copy Cell ID</button>
+        </div>
+        <div class="modal-grid">
+            <div><strong>Sheet Name:</strong> ${escH(m.sheet_name)}</div>
+            <div><strong>Table Name:</strong> ${escH(m.table_name)}</div>
+            <div><strong>Row Name:</strong> ${escH(m.row_name)}</div>
+            <div><strong>Column Name:</strong> ${escH(m.column_name)}</div>
+            <div><strong>Cell Type:</strong> ${escH(m.cell_type)}</div>
+            <div><strong>Data Source:</strong> ${escH(m.data_source)}</div>
+            <div><strong>Current Value:</strong> <strong>${escH(m.current_value)}</strong></div>
+            <div><strong>Active Formula:</strong> <code>${escH(m.formula_expression || 'N/A')}</code></div>
+            <div><strong>Editability / Protection:</strong> ${escH(protText)}</div>
+            <div><strong>Excel Coordinate:</strong> <code>${escH(m.excel_cell)}</code></div>
+        </div>
+        <div style="text-align:right; margin-top:0.75rem;">
+            <button type="button" class="btn btn-secondary" onclick="closeCellIdInspector()">Close</button>
+        </div>
+    `;
+    document.getElementById('cellIdInspectorModal').classList.add('open');
+}
+
+function copyCellId(cid) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(cid);
+    }
+    const btn = document.getElementById('cidCopyBtn');
+    if (btn) {
+        btn.textContent = 'Copied!';
+        setTimeout(() => { btn.textContent = 'Copy Cell ID'; }, 1500);
+    }
+}
+
+function closeTputFormulaModal() {
+    document.getElementById('tputFormulaModal').classList.remove('open');
+    _verifiedTput = null;
+}
+
+function openTputFormulaModal(td) {
+    const m = _getCellMeta(td);
+    if (!m) return;
+    _verifiedTput = null;
+    document.getElementById('tfmTitle').textContent = m.formula_id ? `Formula Editor — ${m.formula_id}` : `Formula Cell — ${m.excel_cell}`;
+    document.getElementById('tfmSub').textContent = `${m.process_name} | ${m.field_label} | Cell ID: ${m.cell_id}`;
+    if (!m.formula_id) {
+        document.getElementById('tfmBody').innerHTML = `<p style="font-size:0.85rem;">No active formula is defined in Excel/MySQL for <strong>${escH(m.cell_id)}</strong> (${escH(m.excel_cell)}).</p>
+            <div style="text-align:right;"><button type="button" class="btn btn-secondary" onclick="closeTputFormulaModal()">Close</button></div>`;
+    } else {
+        document.getElementById('tfmBody').innerHTML = `
+            <div class="modal-grid">
+                <div><strong>Cell ID:</strong> <code>${escH(m.cell_id)}</code></div>
+                <div><strong>Formula ID:</strong> <code>${escH(m.formula_id)}</code></div>
+                <div><strong>Current Value:</strong> <strong>${escH(m.current_value)}</strong></div>
+                <div><strong>Version:</strong> v${escH(m.formula_version)}</div>
+                <div><strong>Referenced Inputs:</strong> ${escH(m.referenced_inputs)}</div>
+                <div><strong>Status:</strong> ${escH(m.calc_status)}</div>
+            </div>
+            <div style="margin-top:0.55rem; font-size:0.8rem;">
+                <strong>Original Excel Formula:</strong> <code>${escH(m.original_excel_formula)}</code>
+            </div>
+            <div style="margin-top:0.6rem;">
+                <label style="font-size:0.75rem; font-weight:700; color:var(--muted);">Insert Cross-Row / Cross-Sheet Cell ID Reference</label>
+                <input type="text" id="cidAutoInput" placeholder="Search sheet, row, column or Cell ID..." oninput="searchCellAutocomplete(this.value)" style="width:100%; margin-top:0.2rem; padding:0.3rem;">
+                <div id="cidAutoResults" style="max-height:110px; overflow-y:auto; border:1px solid #e2e8f0; border-radius:4px; display:none; background:#fff; margin-top:0.2rem;"></div>
+            </div>
+            <div style="margin-top:0.6rem;">
+                <label style="font-size:0.75rem; font-weight:700; color:var(--muted);">Current MySQL Formula (supports Excel refs or [CELL_ID])</label>
+                <textarea id="tfmExpr" rows="2" style="width:100%; font-family:Consolas,monospace; margin-top:0.2rem; padding:0.35rem;" oninput="resetTputPreview()">${escH(m.formula_expression)}</textarea>
+                <input type="text" id="tfmReason" placeholder="Change reason (for audit log)" style="width:100%; margin-top:0.35rem; padding:0.3rem;">
+            </div>
+            <div id="tfmPreview" style="display:none; margin-top:0.6rem;"></div>
+            <div style="display:flex; gap:0.5rem; justify-content:flex-end; margin-top:0.75rem;">
+                <button type="button" class="btn btn-secondary" onclick="closeTputFormulaModal()">Cancel</button>
+                <button type="button" class="btn" onclick="verifyTputFormula('${escH(m.formula_id)}')">Verify &amp; Preview</button>
+                <button type="button" class="btn" id="tfmConfirmBtn" disabled style="opacity:0.5;" onclick="confirmTputFormula()">Confirm &amp; Save</button>
+            </div>
+        `;
+    }
+    document.getElementById('tputFormulaModal').classList.add('open');
+}
+
+async function searchCellAutocomplete(q) {
+    const box = document.getElementById('cidAutoResults');
+    if (!q.trim()) { box.style.display = 'none'; box.innerHTML = ''; return; }
+    const resp = await fetch(`{% url 'reports:cell_registry_search' %}?q=${encodeURIComponent(q)}`);
+    const data = await resp.json();
+    if (!data.results || !data.results.length) { box.style.display = 'none'; return; }
+    box.style.display = 'block';
+    box.innerHTML = data.results.map(r => `
+        <div onclick="insertCellRef('${escH(r.cell_id)}')" style="padding:0.3rem 0.5rem; cursor:pointer; font-size:0.78rem; border-bottom:1px solid #f1f5f9;">
+            <strong>${escH(r.sheet_name)}</strong> &rsaquo; ${escH(r.row_name)} &rsaquo; ${escH(r.column_name)}
+            <code style="float:right; color:var(--blue);">[${escH(r.cell_id)}]</code>
+        </div>
+    `).join('');
+}
+
+function insertCellRef(cid) {
+    const ta = document.getElementById('tfmExpr');
+    if (ta) {
+        ta.value = ta.value + `[${cid}]`;
+        resetTputPreview();
+    }
+    const box = document.getElementById('cidAutoResults');
+    if (box) box.style.display = 'none';
+}
+
+function resetTputPreview() {
+    _verifiedTput = null;
+    const b = document.getElementById('tfmConfirmBtn');
+    if (b) { b.disabled = true; b.style.opacity = '0.5'; }
+}
+async function verifyTputFormula(fid) {
+    const expr = document.getElementById('tfmExpr').value;
+    const area = document.getElementById('tfmPreview');
+    area.style.display = 'block';
+    const resp = await fetch("{% url 'reports:tput_formula_preview' %}", {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json', 'X-CSRFToken': TPUT_CSRF},
+        body: JSON.stringify({formula_id: fid, formula_expression: expr}),
+    });
+    const d = await resp.json();
+    if (!d.valid) {
+        resetTputPreview();
+        area.innerHTML = `<div style="background:#fef2f2;color:#991b1b;padding:0.5rem;border-radius:4px;font-size:0.8rem;">${(d.errors||[]).map(escH).join('<br>')}</div>`;
+        return;
+    }
+    _verifiedTput = {formula_id: fid, formula_expression: d.proposed_formula, change_reason: document.getElementById('tfmReason').value};
+    const b = document.getElementById('tfmConfirmBtn');
+    b.disabled = false; b.style.opacity = '1';
+    const ds = (d.affected_downstream || []).map(x => `<li>${escH(x.cell)}: ${escH(x.previous)} &rarr; <strong>${escH(x.preview)}</strong></li>`).join('');
+    area.innerHTML = `<div style="background:#f0fdf4;color:#166534;padding:0.5rem;border-radius:4px;font-size:0.8rem;">
+        <strong>Verified!</strong> Old: <code>${escH(d.previous_formula)}</code> (${escH(d.previous_result)}) &rarr; New: <code>${escH(d.proposed_formula)}</code> (<strong>${escH(d.preview_result)}</strong>)
+        ${ds ? `<ul style="margin:0.25rem 0 0 1rem;">${ds}</ul>` : ''}
+    </div>`;
+}
+async function confirmTputFormula() {
+    if (!_verifiedTput) return;
+    const resp = await fetch("{% url 'reports:tput_formula_save' %}", {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json', 'X-CSRFToken': TPUT_CSRF},
+        body: JSON.stringify(_verifiedTput),
+    });
+    const d = await resp.json();
+    if (d.saved) window.location.reload();
+    else alert((d.errors || ['Save failed']).join(', '));
+}
+{% endif %}
+</script>
+{% endblock %}

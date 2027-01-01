@@ -60,12 +60,23 @@ TEMPLATES = [
 
 WSGI_APPLICATION = "django_portal.wsgi.application"
 
-# Workflow/auth state stored in local SQLite so shared MySQL iocl_energy_portal
-# schema and records remain completely untouched.
+from database.mysql_config import get_mysql_config
+
+_MYSQL_CFG = get_mysql_config()
+
+# Use MySQL iocl_energy_portal for Django portal tables alongside existing IOCL master/PHD tables
 DATABASES = {
     "default": {
-        "ENGINE": "django.db.backends.sqlite3",
-        "NAME": BASE_DIR / "db.sqlite3",
+        "ENGINE": "mysql.connector.django",
+        "NAME": _MYSQL_CFG["database"],
+        "USER": _MYSQL_CFG["user"],
+        "PASSWORD": _MYSQL_CFG["password"],
+        "HOST": _MYSQL_CFG["host"],
+        "PORT": str(_MYSQL_CFG["port"]),
+        "OPTIONS": {
+            "charset": "utf8mb4",
+            "use_pure": True,
+        },
     }
 }
 

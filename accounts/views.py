@@ -61,5 +61,6 @@ def user_management_view(request):
         {
             "users": users,
             "is_admin": True,
+            "active_nav": "user_management",
         },
     )

@@ -1,23 +1,23 @@
-"""URL routes for User & Admin reporting, shared Tier 1-4 views, and Admin config/history."""
+"""URL routes for IOCL Portal (Foundation + T'Put Data & Formula Engine)."""
 
 from django.urls import path
 
 from reports.views import (
-    admin_config_view,
-    admin_history_view,
-    home_dashboard_view,
-    tier_view,
-    tput_save_values_view,
-    tput_sheet_view,
+    cell_registry_search_api,
+    home_view,
+    tput_formula_preview_api,
+    tput_formula_save_api,
+    tput_save_view,
+    tput_view,
 )
 
 app_name = "reports"
 
 urlpatterns = [
-    path("", home_dashboard_view, name="home"),
-    path("tput/", tput_sheet_view, name="tput_sheet"),
-    path("tput/save-values/", tput_save_values_view, name="tput_save_values"),
-    path("tier/<int:tier_num>/", tier_view, name="tier"),
-    path("admin-panel/config/", admin_config_view, name="admin_config"),
-    path("admin-panel/history/", admin_history_view, name="admin_history"),
+    path("", home_view, name="home"),
+    path("tput/", tput_view, name="tput"),
+    path("tput/save/", tput_save_view, name="tput_save"),
+    path("tput/formula/preview/", tput_formula_preview_api, name="tput_formula_preview"),
+    path("tput/formula/save/", tput_formula_save_api, name="tput_formula_save"),
+    path("tput/cells/search/", cell_registry_search_api, name="cell_registry_search"),
 ]
