@@ -108,6 +108,8 @@ def get_dynamic_tput_table(report_date: date, include_hidden_cols: bool = False)
     # Build base_cells keyed by both excel_coordinate (e.g. 'G3') AND cell_id (e.g. 'TPUT_R03_VALUE')
     base_cells: dict[str, Any] = {}
     source_val_by_cid: dict[str, float | None] = {}
+    source_last_ts_by_cid: dict[str, str | None] = {}
+    source_status_by_cid: dict[str, str] = {}
     anomalies: list[str] = []
 
     for r in rows:
@@ -121,11 +123,15 @@ def get_dynamic_tput_table(report_date: date, include_hidden_cols: bool = False)
             # Resolve SOURCE value from CellTagMapping + tag_readings
             c_maps = tags_by_cell.get(reg.cell_id, [])
             src_val = None
+            last_ts_list: list[str] = []
+            src_status = "UNCONFIGURED"
             if c_maps:
                 comp_vals = []
                 missing = []
                 for cm in c_maps:
                     st = phd_stats.get(cm.tag_name, {})
+                    if st.get("last_ts"):
+                        last_ts_list.append(st["last_ts"])
                     if st.get("avg") is None:
                         missing.append(f"{cm.tag_name} ({st.get('status', 'MISSING')})")
                     else:
@@ -145,9 +151,14 @@ def get_dynamic_tput_table(report_date: date, include_hidden_cols: bool = False)
                     # Special workbook *1.20 multiplier preserved for R18 ASP
                     if reg.cell_id == "TPUT_R18_VALUE":
                         src_val *= 1.20
-                elif mode == "SOURCE":
-                    anomalies.append(f"{r.row_code} ({r.row_name}) {col.column_name}: Missing PHD {', '.join(missing)}")
+                    src_status = "OK"
+                else:
+                    src_status = "MISSING"
+                    if mode == "SOURCE":
+                        anomalies.append(f"{r.row_code} ({r.row_name}) {col.column_name}: Missing PHD {', '.join(missing)}")
             source_val_by_cid[reg.cell_id] = src_val
+            source_last_ts_by_cid[reg.cell_id] = max(last_ts_list) if last_ts_list else None
+            source_status_by_cid[reg.cell_id] = src_status
 
             # Choose effective base value for downstream formula evaluation
             eff_val: Any = None
@@ -238,6 +249,12 @@ def get_dynamic_tput_table(report_date: date, include_hidden_cols: bool = False)
                 "measurement_name": col.measurement.measurement_name if col.measurement else "-",
                 "data_source": reg.data_source,
                 "source_info": f"PHD Tag ({len(c_tags)} mapped)" if c_tags else (reg.data_source or "N/A"),
+                "source_system": "PHD" if c_tags else "",
+                "source_reading_type": "24h Window Average",
+                "source_aggregation": c_tags[0]["aggregation"] if c_tags else "AVG",
+                "source_last_ts": source_last_ts_by_cid.get(reg.cell_id) or "No readings in window",
+                "source_status": source_status_by_cid.get(reg.cell_id, "UNCONFIGURED"),
+                "source_window": f"{report_date - timedelta(days=1)} 07:00:00 to {report_date} 07:00:00",
                 "is_master_protected": reg.field_id in PROTECTED_MASTER_FIELDS,
                 "eligible_modes": _eligible_modes_for_cell(reg.field_id, bool(c_tags)),
                 "is_editable": is_manual,
@@ -370,8 +387,6 @@ def switch_cell_mode(
             defaults={"cell_mode": "SOURCE" if reg.cell_type == "PHD" else reg.cell_type},
         )
         old_mode = dv.cell_mode
-        if old_mode == new_mode:
-            return {"ok": True, "mode": new_mode, "old_mode": old_mode, "open_formula_editor": False}
 
         # Master-data / identifier cells cannot be switched out of PROTECTED
         if reg.field_id in PROTECTED_MASTER_FIELDS and new_mode != "PROTECTED":
@@ -379,6 +394,9 @@ def switch_cell_mode(
                 "ok": False,
                 "error": f"Cell {cell_id} ({reg.column_name}) is protected master data and cannot be switched to {new_mode}.",
             }
+
+        if old_mode == new_mode:
+            return {"ok": True, "mode": new_mode, "old_mode": old_mode, "open_formula_editor": False}
 
         # SOURCE mode requires at least one active tag mapping
         if new_mode == "SOURCE":
@@ -749,3 +767,236 @@ def create_tag_in_master(*, tag_name: str, description: str, unit_id: int | None
         cur.close()
     GovernanceAuditLog.objects.create(event_type="TAG_CREATE", target_id=tname, new_value=f"tag_id={new_id}", actor=user)
     return {"ok": True, "tag_id": new_id, "tag_name": tname}
+
+
+def search_active_phd_tags(query: str = "", limit: int = 40) -> list[dict[str, Any]]:
+    """Search active tags in MySQL tag_master with measurement & unit metadata."""
+    q = f"%{query.strip()}%"
+    rows = fetch_all(
+        """
+        SELECT tm.tag_id, tm.tag_name, COALESCE(tm.description, '') AS description,
+               COALESCE(tm.tag_type, 'PHD') AS tag_type,
+               COALESCE(pm.parameter_name, '') AS measurement,
+               COALESCE(pm.measurement_unit, '') AS unit,
+               COALESCE(um.unit_name, '') AS process_unit
+        FROM tag_master tm
+        LEFT JOIN parameter_master pm ON pm.parameter_id = tm.parameter_id
+        LEFT JOIN unit_master um ON um.unit_id = tm.unit_id
+        WHERE COALESCE(tm.is_active, 1) = 1
+          AND (tm.tag_name LIKE %s OR COALESCE(tm.description, '') LIKE %s OR COALESCE(pm.parameter_name, '') LIKE %s)
+        ORDER BY tm.tag_name
+        LIMIT %s
+        """,
+        [q, q, q, int(limit)],
+    )
+    return rows
+
+
+def _validate_source_tags_and_agg(
+    *, cell_id: str, source_system: str, tag_ids: list[int], aggregation: str
+) -> dict[str, Any]:
+    if source_system != "PHD":
+        return {"ok": False, "errors": [f"Source system '{source_system}' adapter is Coming Soon. Only PHD is supported."]}
+    if aggregation not in ("AVG", "SUM", "MIN", "MAX", "NONE"):
+        return {"ok": False, "errors": [f"Invalid aggregation method: {aggregation}"]}
+    if not tag_ids:
+        return {"ok": False, "errors": ["Select at least one active PHD tag."]}
+    if len(set(tag_ids)) != len(tag_ids):
+        return {"ok": False, "errors": ["Duplicate tag mappings are not allowed for the same cell."]}
+
+    reg = PortalCellRegistry.objects.filter(cell_id=cell_id).first()
+    if not reg:
+        return {"ok": False, "errors": [f"Cell '{cell_id}' not found."]}
+    if reg.field_id in PROTECTED_MASTER_FIELDS:
+        return {"ok": False, "errors": [f"Cell '{cell_id}' is protected master data and cannot use SOURCE mode."]}
+
+    ph = ", ".join(["%s"] * len(tag_ids))
+    tm_rows = fetch_all(
+        f"""
+        SELECT tm.tag_id, tm.tag_name, COALESCE(tm.description, '') AS description,
+               COALESCE(tm.is_active, 1) AS is_active,
+               COALESCE(pm.parameter_name, '') AS measurement,
+               COALESCE(pm.measurement_unit, '') AS unit
+        FROM tag_master tm
+        LEFT JOIN parameter_master pm ON pm.parameter_id = tm.parameter_id
+        WHERE tm.tag_id IN ({ph})
+        """,
+        tag_ids,
+    )
+    by_id = {int(r["tag_id"]): r for r in tm_rows}
+    errors: list[str] = []
+    warnings: list[str] = []
+    ordered_tags: list[dict[str, Any]] = []
+
+    col = TableColumn.objects.filter(table__table_id=reg.table_id, field_id=reg.field_id, is_active=True).select_related("unit").first()
+    col_unit = (col.unit.unit_symbol if col and col.unit else "").strip().lower()
+
+    for tid in tag_ids:
+        r = by_id.get(int(tid))
+        if not r:
+            errors.append(f"Tag ID {tid} does not exist in tag_master.")
+        elif not r["is_active"]:
+            errors.append(f"Tag '{r['tag_name']}' is inactive.")
+        else:
+            ordered_tags.append(r)
+            t_unit = (r["unit"] or "").strip().lower()
+            if col_unit and t_unit and col_unit != t_unit and not (col_unit in t_unit or t_unit in col_unit):
+                warnings.append(f"Unit note: tag '{r['tag_name']}' unit '{r['unit']}' differs from column unit '{col.unit.unit_symbol}'.")
+
+    if errors:
+        return {"ok": False, "errors": errors, "warnings": warnings}
+    return {"ok": True, "reg": reg, "ordered_tags": ordered_tags, "warnings": warnings}
+
+
+def preview_source_configuration(
+    *, report_date: date, cell_id: str, source_system: str, tag_ids: list[int], aggregation: str
+) -> dict[str, Any]:
+    """Validate source tags & preview live PHD reading over the T'Put reporting window."""
+    val = _validate_source_tags_and_agg(
+        cell_id=cell_id, source_system=source_system, tag_ids=tag_ids, aggregation=aggregation
+    )
+    if not val["ok"]:
+        return {"ok": False, "valid": False, "errors": val["errors"], "warnings": val.get("warnings", [])}
+
+    ordered_tags = val["ordered_tags"]
+    tag_names = [t["tag_name"] for t in ordered_tags]
+    stats = fetch_phd_window_averages(report_date, tag_names)
+    win_label = f"{report_date - timedelta(days=1)} 07:00:00 to {report_date} 07:00:00"
+
+    comp_vals: list[float] = []
+    missing: list[str] = []
+    ts_list: list[str] = []
+    tag_details: list[dict[str, Any]] = []
+    for t in ordered_tags:
+        st = stats.get(t["tag_name"], {})
+        if st.get("last_ts"):
+            ts_list.append(st["last_ts"])
+        if st.get("avg") is None:
+            missing.append(t["tag_name"])
+        else:
+            comp_vals.append(float(st["avg"]))
+        tag_details.append({
+            "tag_id": t["tag_id"],
+            "tag_name": t["tag_name"],
+            "samples": st.get("samples", 0),
+            "avg": st.get("avg"),
+            "last_ts": st.get("last_ts"),
+            "status": st.get("status", "UNKNOWN"),
+        })
+
+    agg_val = None
+    status = "MISSING"
+    if not missing and comp_vals:
+        if aggregation == "SUM":
+            agg_val = sum(comp_vals)
+        elif aggregation == "MIN":
+            agg_val = min(comp_vals)
+        elif aggregation == "MAX":
+            agg_val = max(comp_vals)
+        elif aggregation == "NONE":
+            agg_val = comp_vals[0]
+        else:
+            agg_val = sum(comp_vals) / len(comp_vals) if len(comp_vals) > 1 else comp_vals[0]
+        if cell_id == "TPUT_R18_VALUE":
+            agg_val *= 1.20
+        status = "OK"
+
+    return {
+        "ok": True,
+        "valid": True,
+        "source_system": source_system,
+        "aggregation": aggregation,
+        "window_label": win_label,
+        "preview_value": round(agg_val, 4) if agg_val is not None else None,
+        "status": status,
+        "missing_tags": missing,
+        "last_timestamp": max(ts_list) if ts_list else None,
+        "tag_details": tag_details,
+        "warnings": val.get("warnings", []),
+        "errors": [],
+    }
+
+
+def save_source_configuration(
+    *,
+    report_date: date,
+    cell_id: str,
+    source_system: str,
+    tag_ids: list[int],
+    aggregation: str,
+    change_reason: str,
+    user: User,
+) -> dict[str, Any]:
+    """Persist multi-tag SOURCE configuration in MySQL, switch cell mode to SOURCE, and preserve history."""
+    if not is_portal_admin(user):
+        return {"ok": False, "errors": ["Admin authorization required."]}
+
+    val = _validate_source_tags_and_agg(
+        cell_id=cell_id, source_system=source_system, tag_ids=tag_ids, aggregation=aggregation
+    )
+    if not val["ok"]:
+        return {"ok": False, "errors": val["errors"], "warnings": val.get("warnings", [])}
+
+    ordered_tags = val["ordered_tags"]
+    with transaction.atomic():
+        reg = PortalCellRegistry.objects.select_for_update().get(cell_id=cell_id)
+        dv, _ = DynamicCellValue.objects.select_for_update().get_or_create(
+            cell=reg,
+            report_date=report_date,
+            defaults={"cell_mode": "SOURCE" if reg.cell_type == "PHD" else reg.cell_type},
+        )
+        old_mode = dv.cell_mode
+        old_tags = list(
+            CellTagMapping.objects.filter(cell=reg, is_active=True)
+            .order_by("sequence_order", "mapping_id")
+            .values_list("tag_name", flat=True)
+        )
+
+        # Deactivate prior active mappings (history preserved) & write ordered mappings
+        CellTagMapping.objects.filter(cell=reg, is_active=True).update(is_active=False)
+        for idx, t in enumerate(ordered_tags, 1):
+            CellTagMapping.objects.create(
+                cell=reg,
+                tag_id=int(t["tag_id"]),
+                tag_name=t["tag_name"],
+                mapping_role="PRIMARY" if idx == 1 else "COMPONENT",
+                sequence_order=idx,
+                aggregation_method=aggregation,
+                is_active=True,
+                created_by=user,
+            )
+
+        dv.cell_mode = "SOURCE"
+        dv.is_overridden = False
+        dv.version += 1
+        dv.updated_by = user
+        dv.save()
+
+        reg.cell_type = "PHD"
+        reg.data_source = f"PHD ({len(ordered_tags)} tag{'s' if len(ordered_tags) > 1 else ''}, {aggregation})"
+        reg.is_editable = False
+        reg.is_formula_allowed = False
+        reg.is_protected = True
+        reg.save()
+
+        GovernanceAuditLog.objects.create(
+            event_type="SOURCE_CONFIG",
+            target_id=cell_id,
+            cell_id=cell_id,
+            old_value=json.dumps({"mode": old_mode, "tags": old_tags}, default=str),
+            new_value=json.dumps({
+                "mode": "SOURCE",
+                "source_system": source_system,
+                "aggregation": aggregation,
+                "tags": [t["tag_name"] for t in ordered_tags],
+                "reason": change_reason or "",
+            }, default=str),
+            actor=user,
+        )
+        _bump_table_version("TPUT_MAIN")
+
+    get_tput_registry_maps.cache_clear()
+    prev = preview_source_configuration(
+        report_date=report_date, cell_id=cell_id, source_system=source_system, tag_ids=tag_ids, aggregation=aggregation
+    )
+    return {"ok": True, "mode": "SOURCE", "preview": prev, "warnings": val.get("warnings", [])}

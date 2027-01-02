@@ -12,12 +12,18 @@ os.environ.setdefault("IOCL_SKIP_EXCEL_SNAPSHOT", "1")
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "django-insecure-iocl-local-dev-key-change-in-prod")
 DEBUG = os.getenv("DJANGO_DEBUG", "True").lower() in ("1", "true", "yes")
 ALLOWED_HOSTS = ["127.0.0.1", "localhost", "*"]
+_extra_origins = [o.strip() for o in os.getenv("DJANGO_CSRF_TRUSTED_ORIGINS", "").split(",") if o.strip()]
 CSRF_TRUSTED_ORIGINS = [
     "http://127.0.0.1:8000",
     "http://localhost:8000",
+    "http://0.0.0.0:8000",
+    *_extra_origins,
 ]
 CSRF_COOKIE_NAME = "iocl_csrftoken"
 SESSION_COOKIE_NAME = "iocl_sessionid"
+SESSION_COOKIE_SAMESITE = "Lax"
+CSRF_COOKIE_SAMESITE = "Lax"
+SESSION_COOKIE_HTTPONLY = True
 CSRF_USE_SESSIONS = True
 
 INSTALLED_APPS = [

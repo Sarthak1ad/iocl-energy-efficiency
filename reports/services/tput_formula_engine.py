@@ -210,24 +210,22 @@ def parse_tput_formula(expr: str) -> tuple[tuple, list[str], list[str]]:
 
 
 def ensure_tput_formulas_seeded() -> int:
-    """Seed T'puts formula cells (H, L, O) from original Excel workbook into MySQL if empty."""
+    """Seed T'puts formula cells (H, L, O) from workbook cache/spec into MySQL if empty."""
     if TPutFormula.objects.exists():
         return TPutFormula.objects.count()
 
-    wb = openpyxl.load_workbook(WORKBOOK_PATH, data_only=False, read_only=True)
-    ws = wb["T'puts"]
-    headers = {
-        8: str(ws.cell(2, 8).value or "T'PUT/DAY").strip(),
-        12: str(ws.cell(2, 12).value or "Utilized Capacity").strip(),
-        15: str(ws.cell(2, 15).value or "T'put (MT/DAY)").strip(),
-    }
-    col_letters = {8: "H", 12: "L", 15: "O"}
+    from reports.services.tput_service import _load_tput_workbook_spec
+
+    spec = _load_tput_workbook_spec()
+    headers = spec["headers"]
+    col_map = {7: ("H", headers[7] if len(headers) > 7 else "T'PUT/DAY"), 11: ("L", headers[11] if len(headers) > 11 else "Utilized Capacity"), 14: ("O", headers[14] if len(headers) > 14 else "T'put (MT/DAY)")}
     objs = []
-    for r_idx in range(3, 22):
-        for c_idx in (8, 12, 15):
-            raw = ws.cell(r_idx, c_idx).value
+    for r in spec["rows"]:
+        r_idx = r["row_index"]
+        forms = r["formulas"]
+        for c_idx, (col_l, label) in col_map.items():
+            raw = forms[c_idx] if c_idx < len(forms) else None
             if isinstance(raw, str) and raw.startswith("="):
-                col_l = col_letters[c_idx]
                 coord = f"{col_l}{r_idx}"
                 objs.append(
                     TPutFormula(
@@ -235,14 +233,13 @@ def ensure_tput_formulas_seeded() -> int:
                         row_index=r_idx,
                         column_letter=col_l,
                         excel_cell=coord,
-                        field_label=headers[c_idx],
+                        field_label=str(label)[:64],
                         original_excel_formula=raw,
                         formula_expression=raw,
                         formula_version=1,
                         is_active=True,
                     )
                 )
-    wb.close()
     TPutFormula.objects.bulk_create(objs)
     return len(objs)
 

@@ -29,7 +29,10 @@ from reports.services.dynamic_tput_service import (
     add_dynamic_row,
     create_tag_in_master,
     get_dynamic_tput_table,
+    preview_source_configuration,
     save_dynamic_manual_cells,
+    save_source_configuration,
+    search_active_phd_tags,
     soft_delete_dynamic_column,
     soft_delete_dynamic_row,
     switch_cell_mode,
@@ -275,6 +278,60 @@ def cell_tag_mapping_api(request):
         for m in CellTagMapping.objects.filter(cell=reg, is_active=True).order_by("sequence_order", "mapping_id")
     ]
     return JsonResponse({"ok": True, "tags": tags})
+
+
+@login_required
+def tag_master_search_api(request):
+    if not is_portal_admin(request.user):
+        return JsonResponse({"ok": False, "error": "Forbidden"}, status=403)
+    q = (request.GET.get("q") or "").strip()
+    return JsonResponse({"ok": True, "results": search_active_phd_tags(q, limit=40)})
+
+
+@login_required
+def cell_source_preview_api(request):
+    if not is_portal_admin(request.user):
+        return JsonResponse({"ok": False, "error": "Forbidden"}, status=403)
+    if request.method != "POST":
+        return JsonResponse({"ok": False, "error": "POST required"}, status=405)
+    p = json.loads(request.body.decode("utf-8"))
+    raw_ids = p.get("tag_ids") or []
+    try:
+        tag_ids = [int(x) for x in raw_ids]
+    except (TypeError, ValueError):
+        return JsonResponse({"ok": False, "valid": False, "errors": ["Invalid tag IDs."]}, status=400)
+    res = preview_source_configuration(
+        report_date=DEFAULT_REPORT_DATE,
+        cell_id=(p.get("cell_id") or "").strip(),
+        source_system=(p.get("source_system") or "PHD").strip(),
+        tag_ids=tag_ids,
+        aggregation=(p.get("aggregation") or "AVG").strip(),
+    )
+    return JsonResponse(res, status=200 if res.get("ok") else 400)
+
+
+@login_required
+def cell_source_save_api(request):
+    if not is_portal_admin(request.user):
+        return JsonResponse({"ok": False, "error": "Forbidden"}, status=403)
+    if request.method != "POST":
+        return JsonResponse({"ok": False, "error": "POST required"}, status=405)
+    p = json.loads(request.body.decode("utf-8"))
+    raw_ids = p.get("tag_ids") or []
+    try:
+        tag_ids = [int(x) for x in raw_ids]
+    except (TypeError, ValueError):
+        return JsonResponse({"ok": False, "errors": ["Invalid tag IDs."]}, status=400)
+    res = save_source_configuration(
+        report_date=DEFAULT_REPORT_DATE,
+        cell_id=(p.get("cell_id") or "").strip(),
+        source_system=(p.get("source_system") or "PHD").strip(),
+        tag_ids=tag_ids,
+        aggregation=(p.get("aggregation") or "AVG").strip(),
+        change_reason=(p.get("change_reason") or "").strip(),
+        user=request.user,
+    )
+    return JsonResponse(res, status=200 if res.get("ok") else 400)
 
 
 def _get_dynamic_base_cells(report_date: date) -> dict:

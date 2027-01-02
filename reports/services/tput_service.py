@@ -21,9 +21,9 @@ FORMULA_COL_LETTERS = {"H", "L", "O"}
 
 @lru_cache(maxsize=1)
 def _load_tput_workbook_spec() -> dict[str, Any]:
-    """Load T'puts!A2:O21 from fast JSON cache (auto-refreshed if .xlsm changes)."""
-    if _CACHE_PATH.exists() and WORKBOOK_PATH.exists():
-        if _CACHE_PATH.stat().st_mtime >= WORKBOOK_PATH.stat().st_mtime:
+    """Load T'puts!A2:O21 from fast JSON cache (auto-refreshed if .xlsm exists and is newer)."""
+    if _CACHE_PATH.exists():
+        if not WORKBOOK_PATH.exists() or _CACHE_PATH.stat().st_mtime >= WORKBOOK_PATH.stat().st_mtime:
             with _CACHE_PATH.open("r", encoding="utf-8") as f:
                 return json.load(f)
 
@@ -86,7 +86,7 @@ def fetch_phd_window_averages(report_date: date, tag_names: list[str]) -> dict[s
         id_ph = ", ".join(["%s"] * len(tag_ids))
         tr_rows = fetch_all(
             f"""
-            SELECT tag_id, COUNT(reading_id) AS samples, AVG(tag_value) AS avg_val
+            SELECT tag_id, COUNT(reading_id) AS samples, AVG(tag_value) AS avg_val, MAX(reading_timestamp) AS last_ts
             FROM tag_readings
             WHERE tag_id IN ({id_ph})
               AND reading_timestamp >= %s
@@ -108,12 +108,13 @@ def fetch_phd_window_averages(report_date: date, tag_names: list[str]) -> dict[s
         tid = int(tm["tag_id"])
         st = stats_by_id.get(tid)
         if not st or st["avg_val"] is None:
-            out[t] = {"tag_id": tid, "samples": 0, "avg": None, "status": "NO_READINGS_IN_WINDOW"}
+            out[t] = {"tag_id": tid, "samples": 0, "avg": None, "last_ts": None, "status": "NO_READINGS_IN_WINDOW"}
             continue
         out[t] = {
             "tag_id": tid,
             "samples": int(st["samples"]),
             "avg": float(st["avg_val"]),
+            "last_ts": st["last_ts"].strftime("%Y-%m-%d %H:%M:%S") if st.get("last_ts") else None,
             "status": "OK",
         }
     return out

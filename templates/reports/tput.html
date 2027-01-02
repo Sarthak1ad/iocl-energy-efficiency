@@ -242,6 +242,26 @@ function filterTputRows() {
 }
 {% if is_admin %}
 const TPUT_CSRF = "{{ csrf_token }}";
+function getCsrfToken() {
+    const inp = document.querySelector('#tputMainForm input[name="csrfmiddlewaretoken"], input[name="csrfmiddlewaretoken"]');
+    return (inp && inp.value) ? inp.value : TPUT_CSRF;
+}
+async function postJson(url, payload) {
+    const r = await fetch(url, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {'Content-Type': 'application/json', 'X-CSRFToken': getCsrfToken()},
+        body: JSON.stringify(payload),
+    });
+    const ct = (r.headers.get('content-type') || '').toLowerCase();
+    if (ct.includes('application/json')) {
+        const d = await r.json();
+        return {ok: r.ok, status: r.status, data: d};
+    }
+    const txt = await r.text();
+    const msg = r.status === 403 ? 'Permission or CSRF verification failed (HTTP 403). Please refresh the page and retry.' : `Server returned HTTP ${r.status}.`;
+    return {ok: false, status: r.status, data: {ok: false, valid: false, error: msg, errors: [msg], raw: txt.slice(0, 200)}};
+}
 const ACTIVE_TAGS_LIST = [{% for t in active_tags %}{tag_id:{{ t.tag_id }},tag_name:"{{ t.tag_name|escapejs }}"}{% if not forloop.last %},{% endif %}{% endfor %}];
 let _verifiedTput = null;
 let _formulaClickTimer = null;
@@ -307,26 +327,33 @@ function handleAdminCellDblClick(td, ev) {
     openCellIdInspector(td);
 }
 
+let _inspectorSelectedTags = [];
+let _inspectorCurrentMeta = null;
+
 function closeCellIdInspector() { document.getElementById('cellIdInspectorModal').classList.remove('open'); }
 function openCellIdInspector(td) {
     const m = _getCellMeta(td);
     if (!m) return;
+    _inspectorCurrentMeta = m;
+    _inspectorSelectedTags = (m.tags || []).map(t => ({
+        tag_id: t.tag_id,
+        tag_name: t.tag_name,
+        description: '',
+        measurement: '',
+        unit: '',
+    }));
+
     document.getElementById('cidSub').textContent = `${m.sheet_name} | ${m.table_name} | Excel ${m.excel_cell}`;
-    const tagOptions = ACTIVE_TAGS_LIST.map(t => `<option value="${t.tag_id}">${escH(t.tag_name)}</option>`).join('');
-    const tagRows = (m.tags || []).map(t => `
-        <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.78rem; padding:0.2rem 0; border-bottom:1px solid #f1f5f9;">
-            <span><code>${escH(t.tag_name)}</code> (${escH(t.role)}, ${escH(t.aggregation)})</span>
-            <button type="button" class="btn btn-secondary" style="padding:0.1rem 0.4rem; font-size:0.72rem;" onclick="removeCellTag('${escH(m.cell_id)}', ${t.mapping_id})">Remove</button>
-        </div>
-    `).join('') || '<div style="font-size:0.78rem; color:var(--muted);">No PHD tags mapped.</div>';
 
     const allModes = ['MANUAL', 'FORMULA', 'SOURCE', 'PROTECTED'];
     const elig = m.eligible_modes || allModes;
     const modeOptions = allModes.map(md => {
-        const isElig = elig.includes(md) || md === m.cell_mode;
-        const note = !isElig ? (md === 'SOURCE' ? ' (Needs Tag)' : ' (Locked)') : '';
-        return `<option value="${md}" ${m.cell_mode===md?'selected':''} ${!isElig?'disabled':''}>${md}${note}</option>`;
+        const isLocked = m.is_master_protected && md !== 'PROTECTED';
+        return `<option value="${md}" ${m.cell_mode===md?'selected':''} ${isLocked?'disabled':''}>${md}${isLocked?' (Locked)':''}</option>`;
     }).join('');
+
+    const showSrc = (m.cell_mode === 'SOURCE') && !m.is_master_protected;
+    const aggVal = m.source_aggregation || 'AVG';
 
     document.getElementById('cidBody').innerHTML = `
         <div style="display:flex; justify-content:space-between; align-items:center; background:#f8fafc; border:1px solid var(--border); padding:0.55rem 0.75rem; border-radius:6px; margin-bottom:0.75rem;">
@@ -348,24 +375,223 @@ function openCellIdInspector(td) {
         <div style="margin-top:0.65rem; padding-top:0.5rem; border-top:1px solid #e2e8f0;">
             <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
                 <strong style="font-size:0.8rem;">Switch Mode:</strong>
-                <select id="cidModeSel" style="padding:0.25rem;" ${m.is_master_protected?'disabled':''}>${modeOptions}</select>
+                <select id="cidModeSel" style="padding:0.25rem;" ${m.is_master_protected?'disabled':''} onchange="onInspectorModeChange()">${modeOptions}</select>
                 <input type="text" id="cidModeReason" placeholder="Reason (optional)" style="padding:0.25rem 0.4rem; font-size:0.78rem; flex:1; min-width:130px;">
                 <button type="button" class="btn" style="padding:0.25rem 0.6rem; font-size:0.78rem;" ${m.is_master_protected?'disabled':''} onclick="switchMode('${escH(m.cell_id)}', '${escH(m.cell_mode)}')">Apply Mode</button>
             </div>
             <div id="cidModeStatus" style="margin-top:0.35rem; font-size:0.78rem;"></div>
         </div>
-        <div style="margin-top:0.65rem; padding-top:0.5rem; border-top:1px solid #e2e8f0;">
-            <strong style="font-size:0.8rem;">Mapped PHD Tags:</strong>
-            <div id="cidTagList" style="margin:0.35rem 0;">${tagRows}</div>
-            <div style="display:flex; gap:0.35rem; flex-wrap:wrap; margin-top:0.35rem;">
-                <select id="cidAddTagSel" style="padding:0.25rem; max-width:220px;">${tagOptions}</select>
-                <select id="cidAddTagAgg" style="padding:0.25rem;"><option value="NONE">NONE</option><option value="AVG">AVG</option><option value="SUM">SUM</option><option value="MIN">MIN</option><option value="MAX">MAX</option></select>
-                <button type="button" class="btn" style="padding:0.25rem 0.6rem; font-size:0.78rem;" onclick="addCellTag('${escH(m.cell_id)}')">+ Add Tag</button>
+
+        <!-- SOURCE CONFIGURATION PANEL -->
+        <div id="cidSourceConfigPanel" style="display:${showSrc?'block':'none'}; margin-top:0.65rem; padding:0.75rem; background:#f0fdf4; border:1px solid #86efac; border-radius:6px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.5rem;">
+                <strong style="font-size:0.84rem; color:#166534;">Source Configuration</strong>
+                <span style="font-size:0.72rem; color:var(--muted);">Window: <code>${escH(m.source_window || '')}</code></span>
+            </div>
+            <div id="cidSrcUnconfiguredMsg" style="display:${_inspectorSelectedTags.length?'none':'block'}; font-size:0.78rem; color:#92400e; background:#fef3c7; padding:0.35rem 0.5rem; border-radius:4px; margin-bottom:0.5rem;">
+                No source configured. Configure a source to retrieve values.
+            </div>
+            <div class="modal-grid" style="margin-bottom:0.55rem;">
+                <div>
+                    <label style="font-size:0.74rem; font-weight:700; display:block;">Source System</label>
+                    <select id="cidSrcSystem" style="width:100%; padding:0.25rem; font-size:0.78rem;" onchange="onSourceSystemChange()">
+                        <option value="PHD" selected>PHD (IOCL Real-Time Historian)</option>
+                        <option value="MYSQL" disabled>MySQL Database (Coming Soon)</option>
+                        <option value="REST_API" disabled>REST API (Coming Soon)</option>
+                        <option value="EXCEL" disabled>Excel Import (Coming Soon)</option>
+                    </select>
+                </div>
+                <div>
+                    <label style="font-size:0.74rem; font-weight:700; display:block;">Aggregation Method</label>
+                    <select id="cidSrcAgg" style="width:100%; padding:0.25rem; font-size:0.78rem;">
+                        <option value="AVG" ${aggVal==='AVG'?'selected':''}>AVG (Average)</option>
+                        <option value="SUM" ${aggVal==='SUM'?'selected':''}>SUM (Total)</option>
+                        <option value="MIN" ${aggVal==='MIN'?'selected':''}>MIN (Minimum)</option>
+                        <option value="MAX" ${aggVal==='MAX'?'selected':''}>MAX (Maximum)</option>
+                        <option value="NONE" ${aggVal==='NONE'?'selected':''}>NONE (Single / First Tag)</option>
+                    </select>
+                </div>
+                <div><strong>Reading Type:</strong> ${escH(m.source_reading_type || '24h Window Average')}</div>
+                <div><strong>Source Unit:</strong> ${escH(m.unit_symbol)}</div>
+                <div style="grid-column:1/-1;"><strong>Last Successful Retrieval:</strong> <span id="cidSrcLastTs">${escH(m.source_last_ts || 'No readings in window')}</span></div>
+            </div>
+
+            <div style="margin-top:0.5rem;">
+                <label style="font-size:0.74rem; font-weight:700; display:block;">Search Active Tags (tag_master)</label>
+                <div style="display:flex; gap:0.35rem; margin-top:0.2rem;">
+                    <input type="text" id="cidSrcTagSearch" placeholder="Search tag name, description, measurement..." oninput="searchSourceTags(this.value)" style="flex:1; padding:0.25rem 0.4rem; font-size:0.78rem;">
+                </div>
+                <div id="cidSrcTagSearchResults" style="max-height:130px; overflow-y:auto; border:1px solid #cbd5e1; border-radius:4px; background:#fff; margin-top:0.25rem; display:none;"></div>
+                <div style="display:flex; gap:0.35rem; margin-top:0.35rem;">
+                    <select id="cidSrcQuickTag" style="flex:1; padding:0.25rem; font-size:0.78rem;">${ACTIVE_TAGS_LIST.map(t => `<option value="${t.tag_id}" data-name="${escH(t.tag_name)}">${escH(t.tag_name)}</option>`).join('')}</select>
+                    <button type="button" class="btn" style="padding:0.25rem 0.6rem; font-size:0.78rem;" onclick="addQuickSourceTag()">+ Add Tag</button>
+                </div>
+            </div>
+
+            <div style="margin-top:0.55rem;">
+                <strong style="font-size:0.76rem;">Selected Tags (in evaluation order):</strong>
+                <div id="cidSrcSelectedList" style="margin-top:0.25rem;"></div>
+            </div>
+
+            <div id="cidSrcPreviewBox" style="display:none; margin-top:0.5rem; font-size:0.78rem;"></div>
+
+            <div style="display:flex; gap:0.45rem; flex-wrap:wrap; margin-top:0.6rem;">
+                <button type="button" class="btn btn-secondary" style="padding:0.28rem 0.65rem; font-size:0.78rem;" onclick="previewSourceConfig('${escH(m.cell_id)}')">Test Source Connection / Preview Reading</button>
+                <button type="button" class="btn" style="padding:0.28rem 0.7rem; font-size:0.78rem;" onclick="saveSourceConfig('${escH(m.cell_id)}')">Save Source Configuration</button>
+                <button type="button" class="btn btn-secondary" style="padding:0.28rem 0.6rem; font-size:0.78rem;" onclick="cancelSourceConfig()">Cancel</button>
             </div>
         </div>
+
         <div style="text-align:right; margin-top:0.75rem;"><button type="button" class="btn btn-secondary" onclick="closeCellIdInspector()">Close</button></div>
     `;
+    renderSelectedSourceTags();
     document.getElementById('cellIdInspectorModal').classList.add('open');
+}
+
+function onInspectorModeChange() {
+    const sel = document.getElementById('cidModeSel');
+    const panel = document.getElementById('cidSourceConfigPanel');
+    if (!sel || !panel) return;
+    panel.style.display = (sel.value === 'SOURCE') ? 'block' : 'none';
+}
+
+function onSourceSystemChange() {
+    const sys = document.getElementById('cidSrcSystem')?.value;
+    const box = document.getElementById('cidSrcPreviewBox');
+    if (sys !== 'PHD' && box) {
+        box.style.display = 'block';
+        box.innerHTML = `<div style="background:#fef3c7;color:#92400e;padding:0.4rem;border-radius:4px;">Selected adapter (${escH(sys)}) is Coming Soon.</div>`;
+    }
+}
+
+function renderSelectedSourceTags() {
+    const listEl = document.getElementById('cidSrcSelectedList');
+    const msgEl = document.getElementById('cidSrcUnconfiguredMsg');
+    if (!listEl) return;
+    if (msgEl) msgEl.style.display = _inspectorSelectedTags.length ? 'none' : 'block';
+    if (!_inspectorSelectedTags.length) {
+        listEl.innerHTML = '<div style="font-size:0.76rem; color:var(--muted);">No tags selected yet.</div>';
+        return;
+    }
+    listEl.innerHTML = _inspectorSelectedTags.map((t, idx) => `
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:0.35rem; background:#fff; border:1px solid #cbd5e1; border-radius:4px; padding:0.25rem 0.45rem; margin-bottom:0.25rem; font-size:0.76rem;">
+            <div>
+                <strong>#${idx + 1}</strong> <code>${escH(t.tag_name)}</code>
+                ${t.description ? `<span style="color:var(--muted);">— ${escH(t.description)}</span>` : ''}
+                ${(t.measurement || t.unit) ? `<span style="color:#0369a1;">[${escH(t.measurement || '-')} | ${escH(t.unit || '-')}]</span>` : ''}
+            </div>
+            <div style="display:flex; gap:0.2rem;">
+                <button type="button" class="btn btn-secondary" style="padding:0.08rem 0.35rem; font-size:0.7rem;" ${idx===0?'disabled':''} onclick="moveSourceTag(${idx}, -1)">&uarr;</button>
+                <button type="button" class="btn btn-secondary" style="padding:0.08rem 0.35rem; font-size:0.7rem;" ${idx===_inspectorSelectedTags.length-1?'disabled':''} onclick="moveSourceTag(${idx}, 1)">&darr;</button>
+                <button type="button" class="btn btn-secondary" style="padding:0.08rem 0.35rem; font-size:0.7rem; color:#991b1b;" onclick="removeSourceTag(${idx})">Remove</button>
+            </div>
+        </div>
+    `).join('');
+}
+
+async function searchSourceTags(q) {
+    const box = document.getElementById('cidSrcTagSearchResults');
+    if (!box) return;
+    if (!q.trim()) { box.style.display = 'none'; return; }
+    const r = await fetch(`{% url 'reports:tag_master_search' %}?q=${encodeURIComponent(q)}`);
+    const d = await r.json();
+    if (!d.results || !d.results.length) {
+        box.style.display = 'block';
+        box.innerHTML = '<div style="padding:0.35rem; font-size:0.76rem; color:var(--muted);">No matching active tags found in tag_master.</div>';
+        return;
+    }
+    window._lastSearchedTags = d.results;
+    box.style.display = 'block';
+    box.innerHTML = d.results.map((t, i) => `
+        <div style="display:flex; justify-content:space-between; align-items:center; padding:0.3rem 0.45rem; border-bottom:1px solid #f1f5f9; font-size:0.75rem;">
+            <div>
+                <code>${escH(t.tag_name)}</code>
+                <div style="color:var(--muted); font-size:0.71rem;">${escH(t.description || 'No description')} | Meas: ${escH(t.measurement || '-')} | Unit: ${escH(t.unit || '-')}</div>
+            </div>
+            <button type="button" class="btn" style="padding:0.15rem 0.45rem; font-size:0.72rem;" onclick="addSearchedSourceTag(${i})">+ Add Tag</button>
+        </div>
+    `).join('');
+}
+
+function addSearchedSourceTag(idx) {
+    const t = (window._lastSearchedTags || [])[idx];
+    if (!t) return;
+    if (_inspectorSelectedTags.some(x => Number(x.tag_id) === Number(t.tag_id))) return;
+    _inspectorSelectedTags.push(t);
+    renderSelectedSourceTags();
+}
+
+function addQuickSourceTag() {
+    const sel = document.getElementById('cidSrcQuickTag');
+    if (!sel || !sel.value) return;
+    const tid = Number(sel.value);
+    const tname = sel.options[sel.selectedIndex].getAttribute('data-name') || sel.options[sel.selectedIndex].text;
+    if (_inspectorSelectedTags.some(x => Number(x.tag_id) === tid)) return;
+    _inspectorSelectedTags.push({tag_id: tid, tag_name: tname, description: '', measurement: '', unit: ''});
+    renderSelectedSourceTags();
+}
+
+function moveSourceTag(idx, delta) {
+    const nxt = idx + delta;
+    if (nxt < 0 || nxt >= _inspectorSelectedTags.length) return;
+    const tmp = _inspectorSelectedTags[idx];
+    _inspectorSelectedTags[idx] = _inspectorSelectedTags[nxt];
+    _inspectorSelectedTags[nxt] = tmp;
+    renderSelectedSourceTags();
+}
+
+function removeSourceTag(idx) {
+    _inspectorSelectedTags.splice(idx, 1);
+    renderSelectedSourceTags();
+}
+
+function cancelSourceConfig() {
+    if (_inspectorCurrentMeta) {
+        const sel = document.getElementById('cidModeSel');
+        if (sel) sel.value = _inspectorCurrentMeta.cell_mode;
+        onInspectorModeChange();
+    }
+}
+
+async function previewSourceConfig(cid) {
+    const box = document.getElementById('cidSrcPreviewBox');
+    const sys = document.getElementById('cidSrcSystem').value;
+    const agg = document.getElementById('cidSrcAgg').value;
+    const tagIds = _inspectorSelectedTags.map(t => t.tag_id);
+    if (box) { box.style.display = 'block'; box.innerHTML = '<div style="color:var(--muted);">Testing PHD source connection...</div>'; }
+    const res = await postJson("{% url 'reports:cell_source_preview' %}", {cell_id: cid, source_system: sys, tag_ids: tagIds, aggregation: agg});
+    const d = res.data;
+    if (!d.ok) {
+        box.innerHTML = `<div style="background:#fef2f2;color:#991b1b;padding:0.45rem;border-radius:4px;">${(d.errors||['Preview failed']).map(escH).join('<br>')}</div>`;
+        return;
+    }
+    const warns = (d.warnings || []).length ? `<div style="color:#92400e; margin-top:0.25rem;">${d.warnings.map(escH).join('<br>')}</div>` : '';
+    const perTag = (d.tag_details || []).map(td => `<div><code>${escH(td.tag_name)}</code>: ${td.avg !== null ? td.avg.toFixed(4) : '<em>Missing</em>'} (${td.samples} samples, ${escH(td.status)})</div>`).join('');
+    const valText = d.preview_value !== null ? `<strong>${escH(d.preview_value)}</strong>` : '<span style="color:#92400e;">Missing readings (preserved as unavailable, not zero)</span>';
+    if (d.last_timestamp && document.getElementById('cidSrcLastTs')) {
+        document.getElementById('cidSrcLastTs').textContent = d.last_timestamp;
+    }
+    box.innerHTML = `<div style="background:#fff; border:1px solid #86efac; padding:0.45rem; border-radius:4px;">
+        <div><strong>Preview Result (${escH(d.aggregation)}):</strong> ${valText}</div>
+        <div style="margin-top:0.25rem; font-size:0.74rem;">${perTag}</div>
+        ${warns}
+    </div>`;
+}
+
+async function saveSourceConfig(cid) {
+    const box = document.getElementById('cidSrcPreviewBox');
+    const sys = document.getElementById('cidSrcSystem').value;
+    const agg = document.getElementById('cidSrcAgg').value;
+    const reason = (document.getElementById('cidModeReason')?.value || '').trim();
+    const tagIds = _inspectorSelectedTags.map(t => t.tag_id);
+    if (box) { box.style.display = 'block'; box.innerHTML = '<div style="color:var(--muted);">Saving source configuration...</div>'; }
+    const res = await postJson("{% url 'reports:cell_source_save' %}", {cell_id: cid, source_system: sys, tag_ids: tagIds, aggregation: agg, change_reason: reason});
+    const d = res.data;
+    if (res.ok && d.ok) {
+        window.location.reload();
+    } else if (box) {
+        box.innerHTML = `<div style="background:#fef2f2;color:#991b1b;padding:0.45rem;border-radius:4px;">${(d.errors||[d.error||'Save failed']).map(escH).join('<br>')}</div>`;
+    }
 }
 
 async function switchMode(cid, oldMode) {
@@ -377,12 +603,9 @@ async function switchMode(cid, oldMode) {
         confirmed = window.confirm(`Confirm mode change for ${cid}: ${oldMode} -> ${mode}? History and mappings will be preserved.`);
         if (!confirmed) return;
     }
-    const r = await fetch("{% url 'reports:cell_mode_switch' %}", {
-        method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRFToken': TPUT_CSRF},
-        body: JSON.stringify({cell_id: cid, new_mode: mode, confirmed: confirmed, change_reason: reason}),
-    });
-    const d = await r.json();
-    if (r.ok && d.ok) {
+    const res = await postJson("{% url 'reports:cell_mode_switch' %}", {cell_id: cid, new_mode: mode, confirmed: confirmed, change_reason: reason});
+    const d = res.data;
+    if (res.ok && d.ok) {
         if (d.open_formula_editor) {
             const url = new URL(window.location.href);
             url.searchParams.set('open_formula', cid);
@@ -393,22 +616,6 @@ async function switchMode(cid, oldMode) {
     } else if (statusEl) {
         statusEl.innerHTML = `<span style="color:#991b1b;">${escH(d.error || 'Mode switch rejected.')}</span>`;
     }
-}
-async function addCellTag(cid) {
-    const tid = document.getElementById('cidAddTagSel').value;
-    const agg = document.getElementById('cidAddTagAgg').value;
-    const r = await fetch("{% url 'reports:cell_tag_mapping' %}", {
-        method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRFToken': TPUT_CSRF},
-        body: JSON.stringify({action: 'add', cell_id: cid, tag_id: tid, aggregation: agg}),
-    });
-    if (r.ok) window.location.reload();
-}
-async function removeCellTag(cid, mid) {
-    const r = await fetch("{% url 'reports:cell_tag_mapping' %}", {
-        method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRFToken': TPUT_CSRF},
-        body: JSON.stringify({action: 'remove', cell_id: cid, mapping_id: mid}),
-    });
-    if (r.ok) window.location.reload();
 }
 function copyCellId(cid) {
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(cid);
@@ -473,29 +680,23 @@ async function verifyTputFormula(fid) {
     const expr = document.getElementById('tfmExpr').value;
     const area = document.getElementById('tfmPreview');
     area.style.display = 'block';
-    const resp = await fetch("{% url 'reports:tput_formula_preview' %}", {
-        method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRFToken': TPUT_CSRF},
-        body: JSON.stringify({formula_id: fid, formula_expression: expr}),
-    });
-    const d = await resp.json();
-    if (!d.valid) { resetTputPreview(); area.innerHTML = `<div style="background:#fef2f2;color:#991b1b;padding:0.5rem;border-radius:4px;font-size:0.8rem;">${(d.errors||[]).map(escH).join('<br>')}</div>`; return; }
+    const res = await postJson("{% url 'reports:tput_formula_preview' %}", {formula_id: fid, formula_expression: expr});
+    const d = res.data;
+    if (!d.valid) { resetTputPreview(); area.innerHTML = `<div style="background:#fef2f2;color:#991b1b;padding:0.5rem;border-radius:4px;font-size:0.8rem;">${(d.errors||['Verification failed']).map(escH).join('<br>')}</div>`; return; }
     _verifiedTput = {formula_id: fid, formula_expression: d.proposed_formula, change_reason: document.getElementById('tfmReason').value};
     const b = document.getElementById('tfmConfirmBtn'); b.disabled = false; b.style.opacity = '1';
     area.innerHTML = `<div style="background:#f0fdf4;color:#166534;padding:0.5rem;border-radius:4px;font-size:0.8rem;"><strong>Verified!</strong> ${escH(d.previous_result)} &rarr; <strong>${escH(d.preview_result)}</strong></div>`;
 }
 async function confirmTputFormula() {
     if (!_verifiedTput) return;
-    const resp = await fetch("{% url 'reports:tput_formula_save' %}", {
-        method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRFToken': TPUT_CSRF},
-        body: JSON.stringify(_verifiedTput),
-    });
-    const d = await resp.json();
-    if (d.saved) {
+    const res = await postJson("{% url 'reports:tput_formula_save' %}", _verifiedTput);
+    const d = res.data;
+    if (res.ok && d.saved) {
         const url = new URL(window.location.href);
         url.searchParams.delete('open_formula');
         window.location.href = url.toString();
     }
-    else alert((d.errors || ['Save failed']).join(', '));
+    else alert((d.errors || [d.error || 'Save failed']).join(', '));
 }
 
 document.addEventListener('DOMContentLoaded', () => {
