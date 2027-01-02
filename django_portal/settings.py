@@ -86,7 +86,11 @@ DATABASES = {
         "OPTIONS": {
             "charset": "utf8mb4",
             "use_pure": True,
+<<<<<<< HEAD
+            "ssl_disabled": _MYSQL_CFG["ssl_disabled"],
+=======
             "connection_timeout": 10,
+>>>>>>> upstream/main
         },
     }
 }

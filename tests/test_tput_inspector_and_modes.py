@@ -73,6 +73,37 @@ def test_mode_transitions_validation_and_history_preservation():
     assert r_no_tag.status_code == 400
     assert "tag mapping" in r_no_tag.json()["error"].lower()
 
+<<<<<<< HEAD
+    # 3. Flexible Excel-like mode switch: former master-data cell (UNIT_CAP_BASIS) can switch PROTECTED -> MANUAL -> PROTECTED
+    cid_basis = "TPUT_R03_UNIT_CAP_BASIS"
+    dv_basis = DynamicCellValue.objects.get(cell__cell_id=cid_basis, report_date=REPORT_DATE)
+    orig_basis_text = dv_basis.text_value
+
+    r_master = c_admin.post(
+        "/tput/cell/mode/",
+        data=json.dumps({"cell_id": cid_basis, "new_mode": "MANUAL", "confirmed": True, "change_reason": "Unlock basis"}),
+        content_type="application/json",
+    )
+    assert r_master.status_code == 200 and r_master.json()["ok"]
+    assert c_admin.post("/tput/save/", {f"cell__{cid_basis}": "Feed-Edited"}).status_code == 302
+    dv_basis.refresh_from_db()
+    assert dv_basis.text_value == "Feed-Edited"
+
+    # Restore original value and mode cleanly
+    assert c_admin.post("/tput/save/", {f"cell__{cid_basis}": orig_basis_text}).status_code == 302
+    r_relock = c_admin.post(
+        "/tput/cell/mode/",
+        data=json.dumps({"cell_id": cid_basis, "new_mode": "PROTECTED", "confirmed": True, "change_reason": "Restore lock"}),
+        content_type="application/json",
+    )
+    assert r_relock.status_code == 200 and r_relock.json()["ok"]
+
+    # Formula cells remain locked against manual value overrides
+    cid_formula = "TPUT_R03_TPUT_DAY"
+    c_admin.post("/tput/save/", {f"cell__{cid_formula}": "999999"})
+    dv_f = DynamicCellValue.objects.get(cell__cell_id=cid_formula, report_date=REPORT_DATE)
+    assert dv_f.cell_mode == "FORMULA" and dv_f.text_value != "999999"
+=======
     # 3. PROTECTED -> MANUAL on TPUT_R20_TAG requires confirmation; succeeds with confirmed=True, then restores PROTECTED
     r_tag_unconf = c_admin.post(
         "/tput/cell/mode/",
@@ -92,6 +123,7 @@ def test_mode_transitions_validation_and_history_preservation():
         content_type="application/json",
     )
     assert r_tag_relock.status_code == 200 and r_tag_relock.json()["ok"]
+>>>>>>> upstream/main
 
     # 4. Invalid: -> PROTECTED without confirmation must be rejected
     r_unconf = c_admin.post(

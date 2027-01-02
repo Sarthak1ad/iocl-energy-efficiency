@@ -40,6 +40,12 @@ def _fmt_val(val: Any) -> str:
     return str(val)
 
 
+<<<<<<< HEAD
+PROTECTED_MASTER_FIELDS: set[str] = set()
+
+
+=======
+>>>>>>> upstream/main
 def _eligible_modes_for_cell(field_id: str, has_tags: bool) -> list[str]:
     modes = ["MANUAL", "FORMULA", "PROTECTED"]
     if has_tags:
@@ -491,7 +497,7 @@ def add_dynamic_row(*, report_date: date, row_name: str, user: User) -> TableRow
             cid = f"TPUT_{row_code}_{col.field_id}"
             coord = f"{col.col_code}{next_num}" if len(col.col_code) <= 2 else cid[:16]
             is_first = col.col_code == "A"
-            mode = "PROTECTED" if is_first else col.default_mode
+            mode = "MANUAL" if is_first else col.default_mode
             reg = PortalCellRegistry.objects.create(
                 cell_id=cid,
                 sheet_id="TPUT",
