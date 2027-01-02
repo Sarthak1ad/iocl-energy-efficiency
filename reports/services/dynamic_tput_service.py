@@ -313,20 +313,26 @@ def save_dynamic_manual_cells(
             )
             if dv.cell_mode != "MANUAL":
                 continue  # Server-side protection for SOURCE, FORMULA, PROTECTED
+
+            old_disp = dv.text_value
+            try:
+                num_v = float(new_text.replace(",", "")) if new_text != "" else None
+            except ValueError:
+                num_v = None
+
+            # Skip untouched cells BEFORE optimistic-lock check so unrelated cell updates don't block saving
+            unchanged = (new_text == old_disp) or (
+                num_v is not None and dv.numeric_value is not None and abs(num_v - dv.numeric_value) < 1e-9
+            )
+            if unchanged:
+                continue
+
             if expected_ver is not None and int(expected_ver) != dv.version:
                 return {
                     "saved": False,
                     "conflict": True,
                     "error": f"Simultaneous edit conflict on {cid} (expected v{expected_ver}, current v{dv.version}). Refresh and retry.",
                 }
-
-            old_disp = dv.text_value
-            if new_text == old_disp:
-                continue
-            try:
-                num_v = float(new_text.replace(",", "")) if new_text != "" else None
-            except ValueError:
-                num_v = None
 
             dv.text_value = new_text[:255]
             dv.numeric_value = num_v

@@ -107,7 +107,23 @@ def tput_save_view(request):
     res = save_dynamic_manual_cells(report_date=DEFAULT_REPORT_DATE, updates=updates, user=request.user)
     if res.get("conflict"):
         messages.error(request, res["error"])
-        return HttpResponse(res["error"], status=409)
+        table_data = get_dynamic_tput_table(DEFAULT_REPORT_DATE, include_hidden_cols=False)
+        all_columns = list(TableColumn.objects.filter(table=table_data["table"], is_active=True).select_related("measurement", "unit").order_by("display_order", "column_id"))
+        return render(
+            request,
+            "reports/tput.html",
+            {
+                "is_admin": True,
+                "report_date": DEFAULT_REPORT_DATE,
+                "table_data": table_data,
+                "all_columns": all_columns,
+                "measurements": list(MeasurementMaster.objects.filter(is_active=True)),
+                "active_units": list(MeasurementUnit.objects.filter(is_active=True).select_related("measurement")),
+                "active_tags": fetch_all("SELECT tag_id, tag_name, description FROM tag_master WHERE is_active = 1 ORDER BY tag_name"),
+                "active_nav": "tput",
+            },
+            status=409,
+        )
     if res.get("count"):
         messages.success(request, f"Saved {res['count']} cell change(s) in MySQL.")
     else:
