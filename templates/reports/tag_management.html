@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}Tag Management | IOCL Portal{% endblock %}
+{% block content %}
+<div class="panel">
+    <h2 style="margin:0 0 0.25rem; color:var(--navy); font-size:1.15rem;">Tag Master Management</h2>
+    <p style="margin:0; color:var(--muted); font-size:0.84rem;">Manage MySQL <code>tag_master</code> records. Only active tags can be mapped to T'Put cells.</p>
+</div>
+
+{% if messages %}
+    {% for m in messages %}<div class="panel" style="background:#f0fdf4; border-color:#bbf7d0; color:#166534; font-size:0.84rem;">{{ m }}</div>{% endfor %}
+{% endif %}
+
+<div class="panel">
+    <h3 style="margin:0 0 0.6rem; color:var(--navy); font-size:0.95rem;">Create New Tag in tag_master</h3>
+    <form method="post" style="display:flex; gap:0.6rem; flex-wrap:wrap; align-items:flex-end;">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="create_tag">
+        <div>
+            <label style="display:block; font-size:0.75rem; color:var(--muted);">Tag Name</label>
+            <input type="text" name="tag_name" required placeholder="e.g. GWA.NEW.TAG.PV" style="padding:0.35rem; min-width:200px;">
+        </div>
+        <div>
+            <label style="display:block; font-size:0.75rem; color:var(--muted);">Description</label>
+            <input type="text" name="description" placeholder="Description" style="padding:0.35rem; min-width:200px;">
+        </div>
+        <div>
+            <label style="display:block; font-size:0.75rem; color:var(--muted);">Process Unit</label>
+            <select name="unit_id" style="padding:0.35rem;">
+                <option value="">-- Optional --</option>
+                {% for u in iocl_units %}<option value="{{ u.unit_id }}">{{ u.unit_name }}</option>{% endfor %}
+            </select>
+        </div>
+        <div>
+            <label style="display:block; font-size:0.75rem; color:var(--muted);">Type</label>
+            <select name="tag_type" style="padding:0.35rem;">
+                <option value="PHYSICAL">PHYSICAL</option>
+                <option value="EXPRESSION">EXPRESSION</option>
+            </select>
+        </div>
+        <button type="submit" class="btn">Create Tag</button>
+    </form>
+</div>
+
+<div class="panel">
+    <h3 style="margin:0 0 0.6rem; color:var(--navy); font-size:0.95rem;">Latest Tags in tag_master</h3>
+    <table class="excel-table">
+        <thead><tr><th>ID</th><th>Tag Name</th><th>Unit</th><th>Type</th><th>Status</th><th>Action</th></tr></thead>
+        <tbody>
+            {% for t in tags %}
+            <tr>
+                <td>{{ t.tag_id }}</td>
+                <td><code>{{ t.tag_name }}</code></td>
+                <td>{{ t.unit_name|default:"-" }}</td>
+                <td>{{ t.tag_type }}</td>
+                <td>{% if t.is_active %}Active{% else %}<span style="color:#991b1b;">Inactive</span>{% endif %}</td>
+                <td>
+                    <form method="post" style="display:inline;">
+                        {% csrf_token %}
+                        <input type="hidden" name="action" value="toggle_tag">
+                        <input type="hidden" name="tag_id" value="{{ t.tag_id }}">
+                        <button type="submit" class="btn btn-secondary" style="padding:0.2rem 0.5rem; font-size:0.76rem;">
+                            {% if t.is_active %}Deactivate{% else %}Activate{% endif %}
+                        </button>
+                    </form>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}

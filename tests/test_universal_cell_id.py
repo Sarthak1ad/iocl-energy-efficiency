@@ -38,9 +38,14 @@ def test_every_tput_cell_has_unique_permanent_id_in_mysql():
     assert c_k3.excel_coordinate == "K3" and c_k3.cell_type == "MANUAL" and c_k3.is_editable
     c_m3 = PortalCellRegistry.objects.get(cell_id="TPUT_R03_DENSITY")
     assert c_m3.excel_coordinate == "M3" and c_m3.cell_type == "MANUAL" and c_m3.is_editable
-    # Blank SRU cell still has a permanent ID
+    # Blank SRU cell O21 has no formula in Excel -> PROTECTED; L21 has manual '2' -> MANUAL
     c_sru_o = PortalCellRegistry.objects.get(cell_id="TPUT_R21_OUTPUT")
-    assert c_sru_o.excel_coordinate == "O21" and c_sru_o.cell_type == "FORMULA"
+    assert c_sru_o.excel_coordinate == "O21" and c_sru_o.cell_type == "PROTECTED" and c_sru_o.is_protected
+    c_sru_l = PortalCellRegistry.objects.get(cell_id="TPUT_R21_UTIL_CAP")
+    assert c_sru_l.excel_coordinate == "L21" and c_sru_l.cell_type == "MANUAL" and c_sru_l.is_editable
+    # '-' placeholders (M6, M11, K20) and non-formula O11/O16/O17 are PROTECTED
+    for cid in ("TPUT_R06_DENSITY", "TPUT_R11_DENSITY", "TPUT_R20_DESIGN_CAP", "TPUT_R11_OUTPUT", "TPUT_R16_OUTPUT", "TPUT_R17_OUTPUT"):
+        assert PortalCellRegistry.objects.get(cell_id=cid).cell_type == "PROTECTED"
 
 
 def test_three_click_inspector_and_autocomplete_permissions():

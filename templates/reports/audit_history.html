@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Audit & Change History | IOCL Portal{% endblock %}
+{% block content %}
+<div class="panel">
+    <h2 style="margin:0 0 0.25rem; color:var(--navy); font-size:1.15rem;">Governance &amp; Formula Audit History</h2>
+    <p style="margin:0; color:var(--muted); font-size:0.84rem;">Immutable record of all cell edits, mode switches, row/column changes, unit/tag updates, and formula versions.</p>
+</div>
+
+<div class="panel">
+    <h3 style="margin:0 0 0.6rem; color:var(--navy); font-size:0.95rem;">Governance Audit Log</h3>
+    <table class="excel-table">
+        <thead><tr><th>Timestamp</th><th>Event</th><th>Target</th><th>Old</th><th>New</th><th>User</th></tr></thead>
+        <tbody>
+            {% for l in gov_logs %}
+            <tr>
+                <td>{{ l.created_at|date:"Y-m-d H:i:s" }}</td>
+                <td><code>{{ l.event_type }}</code></td>
+                <td><code>{{ l.target_id }}</code></td>
+                <td>{{ l.old_value }}</td>
+                <td>{{ l.new_value }}</td>
+                <td>{{ l.actor.username|default:"system" }}</td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="6" style="color:var(--muted);">No governance events recorded yet.</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+
+<div class="panel">
+    <h3 style="margin:0 0 0.6rem; color:var(--navy); font-size:0.95rem;">Formula Version History</h3>
+    <table class="excel-table">
+        <thead><tr><th>Timestamp</th><th>Formula ID</th><th>Version</th><th>Previous</th><th>New</th><th>Reason</th><th>By</th></tr></thead>
+        <tbody>
+            {% for fl in formula_logs %}
+            <tr>
+                <td>{{ fl.changed_at|date:"Y-m-d H:i:s" }}</td>
+                <td><code>{{ fl.formula_id }}</code></td>
+                <td>v{{ fl.previous_version }} &rarr; v{{ fl.new_version }}</td>
+                <td><code>{{ fl.previous_expression }}</code></td>
+                <td><code>{{ fl.new_expression }}</code></td>
+                <td>{{ fl.change_reason }}</td>
+                <td>{{ fl.changed_by.username }}</td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="7" style="color:var(--muted);">No formula edits recorded yet.</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}

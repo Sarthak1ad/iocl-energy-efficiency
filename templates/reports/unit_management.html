@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}Unit & Measurement Management | IOCL Portal{% endblock %}
+{% block content %}
+<div class="panel">
+    <h2 style="margin:0 0 0.25rem; color:var(--navy); font-size:1.15rem;">Unit &amp; Measurement Master</h2>
+    <p style="margin:0; color:var(--muted); font-size:0.84rem;">Create and activate/deactivate measurement units. Only active compatible units appear in column configuration.</p>
+</div>
+
+{% if messages %}
+    {% for m in messages %}<div class="panel" style="background:#f0fdf4; border-color:#bbf7d0; color:#166534; font-size:0.84rem;">{{ m }}</div>{% endfor %}
+{% endif %}
+
+<div class="panel">
+    <h3 style="margin:0 0 0.6rem; color:var(--navy); font-size:0.95rem;">Create New Measurement Unit</h3>
+    <form method="post" style="display:flex; gap:0.6rem; flex-wrap:wrap; align-items:flex-end;">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="create_unit">
+        <div>
+            <label style="display:block; font-size:0.75rem; color:var(--muted);">Measurement Category</label>
+            <select name="measurement_id" required style="padding:0.35rem;">
+                {% for m in measurements %}<option value="{{ m.measurement_id }}">{{ m.measurement_name }}</option>{% endfor %}
+            </select>
+        </div>
+        <div>
+            <label style="display:block; font-size:0.75rem; color:var(--muted);">Unit Name</label>
+            <input type="text" name="unit_name" required placeholder="e.g. Tonnes per Day" style="padding:0.35rem;">
+        </div>
+        <div>
+            <label style="display:block; font-size:0.75rem; color:var(--muted);">Symbol</label>
+            <input type="text" name="unit_symbol" required placeholder="e.g. TPD" style="padding:0.35rem; width:110px;">
+        </div>
+        <div>
+            <label style="display:block; font-size:0.75rem; color:var(--muted);">Conversion Factor</label>
+            <input type="number" step="any" name="conversion_factor" value="1.0" style="padding:0.35rem; width:110px;">
+        </div>
+        <button type="submit" class="btn">Create Unit</button>
+    </form>
+</div>
+
+<div class="panel">
+    <h3 style="margin:0 0 0.6rem; color:var(--navy); font-size:0.95rem;">Registered Units ({{ units|length }})</h3>
+    <table class="excel-table">
+        <thead><tr><th>ID</th><th>Category</th><th>Unit Name</th><th>Symbol</th><th class="num">Conv. Factor</th><th>Status</th><th>Action</th></tr></thead>
+        <tbody>
+            {% for u in units %}
+            <tr>
+                <td>{{ u.unit_id }}</td>
+                <td>{{ u.measurement.measurement_name }}</td>
+                <td>{{ u.unit_name }}</td>
+                <td><code>{{ u.unit_symbol }}</code></td>
+                <td class="num">{{ u.conversion_factor }}</td>
+                <td>{% if u.is_active %}Active{% else %}<span style="color:#991b1b;">Inactive</span>{% endif %}</td>
+                <td>
+                    <form method="post" style="display:inline;">
+                        {% csrf_token %}
+                        <input type="hidden" name="action" value="toggle_unit">
+                        <input type="hidden" name="unit_id" value="{{ u.unit_id }}">
+                        <button type="submit" class="btn btn-secondary" style="padding:0.2rem 0.5rem; font-size:0.76rem;">
+                            {% if u.is_active %}Deactivate{% else %}Activate{% endif %}
+                        </button>
+                    </form>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}

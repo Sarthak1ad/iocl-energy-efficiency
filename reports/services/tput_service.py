@@ -170,7 +170,7 @@ def build_tput_base_cells(report_date: date) -> tuple[dict[str, Any], dict[int, 
             coord = f"{col_l}{r_idx}"
             if col_l == "G":
                 base_cells[coord] = phd_val
-            elif col_l in EDITABLE_COL_LETTERS and (r_idx, col_l) in edits_map:
+            elif (col_l in EDITABLE_COL_LETTERS or coord == "L21") and (r_idx, col_l) in edits_map:
                 e = edits_map[(r_idx, col_l)]
                 base_cells[coord] = e.numeric_value if e.numeric_value is not None else e.value_text
             else:
@@ -207,10 +207,11 @@ def get_tput_table_data(report_date: date) -> dict[str, Any]:
             coord = f"{col_l}{r_idx}"
             raw_v = r["values"][c_i]
             raw_f = r["formulas"][c_i]
+            reg = reg_by_coord.get(coord)
             fm = eval_res["formulas"].get(coord)
-            is_formula = fm is not None or (isinstance(raw_f, str) and raw_f.startswith("="))
-            is_phd = col_l == "G"
-            editable = (col_l in EDITABLE_COL_LETTERS) and not is_formula
+            is_formula = bool(reg.is_formula_allowed) if reg else (fm is not None)
+            is_phd = (reg.cell_type == "PHD") if reg else (col_l == "G" and bool(r["values"][4]))
+            editable = bool(reg.is_editable) if reg else (col_l in EDITABLE_COL_LETTERS and raw_v != "-")
 
             if col_l == "M" and isinstance(raw_v, str) and raw_v not in ("-", ""):
                 try:

@@ -5,13 +5,27 @@
 <div class="panel">
     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem;">
         <div>
-            <h2 style="margin:0; color:var(--navy); font-size:1.15rem;">T'puts (A2:O21) — {{ report_date|date:"j F Y" }}</h2>
+            <h2 style="margin:0; color:var(--navy); font-size:1.15rem;">
+                T'puts — {{ report_date|date:"j F Y" }}
+                <span style="font-size:0.76rem; font-weight:500; color:var(--muted); margin-left:0.35rem;">(v{{ table_data.data_version }})</span>
+            </h2>
             <div style="color:var(--muted); font-size:0.8rem; margin-top:0.2rem;">
-                PHD Window: <code>{{ table_data.window_label }}</code> | Formulas evaluated dynamically from MySQL <code>reports_tput_formula</code>.
+                PHD Window: <code>{{ table_data.window_label }}</code> | Dynamic MySQL structure &amp; formulas.
             </div>
         </div>
-        <input type="text" id="tputSearch" placeholder="Search unit or tag..." onkeyup="filterTputRows()" style="padding:0.35rem 0.6rem; border:1px solid var(--border); border-radius:4px; min-width:220px;">
+        <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
+            <input type="text" id="tputSearch" placeholder="Search unit or tag..." onkeyup="filterTputRows()" style="padding:0.35rem 0.6rem; border:1px solid var(--border); border-radius:4px; min-width:200px;">
+            {% if is_admin %}
+                <button type="button" class="btn btn-secondary" onclick="document.getElementById('addRowModal').classList.add('open')" style="font-size:0.8rem;">+ Add Row</button>
+                <button type="button" class="btn btn-secondary" onclick="document.getElementById('addColModal').classList.add('open')" style="font-size:0.8rem;">+ Add Column</button>
+                <button type="button" class="btn btn-secondary" onclick="document.getElementById('colConfigModal').classList.add('open')" style="font-size:0.8rem;">Columns</button>
+            {% endif %}
+        </div>
     </div>
+</div>
+
+<div id="liveSyncBanner" class="panel" style="display:none; background:#eff6ff; border-color:#93c5fd; color:#1e40af; font-size:0.85rem;">
+    Data updated in MySQL by another session. <a href="" style="font-weight:700;">Refresh now</a>
 </div>
 
 {% if messages %}
@@ -30,9 +44,12 @@
         <table class="excel-table" id="tputTable">
             <thead>
                 <tr>
-                    {% for h in table_data.headers %}
-                        <th>{{ h }}</th>
+                    {% for col in table_data.columns %}
+                        <th title="Field: {{ col.field_id }} | Mode: {{ col.default_mode }}{% if col.unit %} | Unit: {{ col.unit.unit_symbol }}{% endif %}">
+                            {{ col.column_name }}
+                        </th>
                     {% endfor %}
+                    {% if is_admin %}<th>Row</th>{% endif %}
                 </tr>
             </thead>
             <tbody>
@@ -40,11 +57,12 @@
                 <tr>
                     {% for cell in row.cells %}
                         <td class="{% if cell.is_numeric %}num{% endif %} {% if is_admin and cell.is_formula %}formula-clickable{% endif %}"
-                            data-cell-key="{{ cell.cell_key }}"
-                            style="{% if cell.is_phd %}background:#ecfdf5;{% elif cell.is_formula %}background:#f1f5f9;{% elif is_admin and cell.editable %}background:#eff6ff;{% endif %}"
+                            data-cell-key="{{ cell.cell_id }}"
+                            style="{% if cell.is_source %}background:#ecfdf5;{% elif cell.is_formula %}background:#f1f5f9;{% elif is_admin and cell.editable %}background:#eff6ff;{% endif %}"
                             {% if is_admin %}onclick="handleAdminCellClick(this, event)"{% endif %}>
                             {% if is_admin and cell.editable %}
-                                <input type="text" name="cell__{{ cell.cell_key }}" value="{{ cell.display }}"
+                                <input type="hidden" name="ver__{{ cell.cell_id }}" value="{{ cell.version }}">
+                                <input type="text" name="cell__{{ cell.cell_id }}" value="{{ cell.display }}"
                                        data-orig="{{ cell.display }}"
                                        class="tput-inline-input {% if cell.is_numeric %}num{% endif %}"
                                        style="width:100%; min-width:75px; border:1px solid #93c5fd; background:#fff; padding:0.2rem 0.35rem; border-radius:3px; font-size:0.82rem;">
@@ -53,6 +71,11 @@
                             {% endif %}
                         </td>
                     {% endfor %}
+                    {% if is_admin %}
+                    <td>
+                        <button type="submit" form="delRowForm_{{ row.row_pk }}" class="btn btn-secondary" style="padding:0.12rem 0.4rem; font-size:0.72rem;" title="Soft-delete row">&times;</button>
+                    </td>
+                    {% endif %}
                 </tr>
                 {% endfor %}
             </tbody>
@@ -60,17 +83,20 @@
     </div>
     {% if is_admin %}
         {{ table_data.cell_meta_map|json_script:"tputCellMetaMap" }}
-    {% endif %}
-
-    {% if is_admin %}
         <div style="margin-top:0.8rem; display:flex; gap:0.6rem; align-items:center; flex-wrap:wrap;">
             <button type="submit" class="btn">Save</button>
             <button type="button" class="btn btn-secondary" onclick="cancelTputEdits()">Cancel</button>
             <span style="font-size:0.78rem; color:var(--muted);">
-                Editable: Design Capacity (K) &amp; Density (M). Click Formula cell (H, L, O) to edit formula. Triple-click any cell to inspect its Universal Cell ID.
+                Click Formula cell to edit formula. Triple-click any cell to inspect Cell ID, switch Mode, or manage Tags.
             </span>
         </div>
     </form>
+    {% for row in table_data.rows %}
+        <form id="delRowForm_{{ row.row_pk }}" method="post" action="{% url 'reports:row_delete' %}" style="display:none;">
+            {% csrf_token %}
+            <input type="hidden" name="row_pk" value="{{ row.row_pk }}">
+        </form>
+    {% endfor %}
     {% endif %}
 </div>
 
@@ -78,36 +104,110 @@
 <div class="panel" style="font-size:0.82rem;">
     <strong style="color:var(--navy);">Missing Inputs &amp; Workbook Anomalies Observed:</strong>
     <ul style="margin:0.4rem 0 0 1.1rem; color:var(--muted);">
-        {% for a in table_data.anomalies %}
-            <li>{{ a }}</li>
-        {% endfor %}
+        {% for a in table_data.anomalies %}<li>{{ a }}</li>{% endfor %}
     </ul>
 </div>
 {% endif %}
 
 {% if is_admin %}
+<!-- Add Row Modal -->
+<div class="modal-backdrop" id="addRowModal" onclick="if(event.target===this) this.classList.remove('open')">
+    <div class="modal-card" style="max-width:440px;">
+        <div class="modal-header"><strong>Add New Row</strong><button type="button" onclick="document.getElementById('addRowModal').classList.remove('open')" style="background:none;border:none;color:#fff;font-size:1.2rem;">&times;</button></div>
+        <div class="modal-body">
+            <form method="post" action="{% url 'reports:row_add' %}">
+                {% csrf_token %}
+                <label style="display:block; font-size:0.8rem; margin-bottom:0.3rem;">Process / Row Name</label>
+                <input type="text" name="row_name" required placeholder="e.g. NEW UNIT" style="width:100%; padding:0.4rem; margin-bottom:0.75rem;">
+                <button type="submit" class="btn">Add Row</button>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Add Column Modal -->
+<div class="modal-backdrop" id="addColModal" onclick="if(event.target===this) this.classList.remove('open')">
+    <div class="modal-card" style="max-width:500px;">
+        <div class="modal-header"><strong>Add New Dynamic Column</strong><button type="button" onclick="document.getElementById('addColModal').classList.remove('open')" style="background:none;border:none;color:#fff;font-size:1.2rem;">&times;</button></div>
+        <div class="modal-body">
+            <form method="post" action="{% url 'reports:column_add' %}">
+                {% csrf_token %}
+                <div style="display:grid; gap:0.55rem; font-size:0.82rem;">
+                    <div><label>Column Name</label><input type="text" name="column_name" required style="width:100%; padding:0.35rem;"></div>
+                    <div><label>Data Type</label><select name="data_type" style="width:100%; padding:0.35rem;"><option value="NUMBER">NUMBER</option><option value="INTEGER">INTEGER</option><option value="TEXT">TEXT</option><option value="DATE">DATE</option></select></div>
+                    <div><label>Default Mode</label><select name="default_mode" style="width:100%; padding:0.35rem;"><option value="MANUAL">MANUAL</option><option value="FORMULA">FORMULA</option><option value="SOURCE">SOURCE</option><option value="PROTECTED">PROTECTED</option></select></div>
+                    <div><label>Measurement Category</label>
+                        <select name="measurement_id" id="addColMeas" onchange="loadCompatibleUnits(this.value, 'addColUnit')" style="width:100%; padding:0.35rem;">
+                            <option value="">-- Select Measurement --</option>
+                            {% for m in measurements %}<option value="{{ m.measurement_id }}">{{ m.measurement_name }}</option>{% endfor %}
+                        </select>
+                    </div>
+                    <div><label>Compatible Active Unit</label>
+                        <select name="unit_id" id="addColUnit" style="width:100%; padding:0.35rem;">
+                            <option value="">-- Optional --</option>
+                            {% for u in active_units %}<option value="{{ u.unit_id }}">{{ u.unit_symbol }} ({{ u.measurement.measurement_name }})</option>{% endfor %}
+                        </select>
+                    </div>
+                    <label><input type="checkbox" name="is_required" value="1"> Required Field</label>
+                </div>
+                <div style="margin-top:0.75rem;"><button type="submit" class="btn">Create Column</button></div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Configure Columns Modal -->
+<div class="modal-backdrop" id="colConfigModal" onclick="if(event.target===this) this.classList.remove('open')">
+    <div class="modal-card" style="max-width:780px;">
+        <div class="modal-header"><strong>Configure Columns</strong><button type="button" onclick="document.getElementById('colConfigModal').classList.remove('open')" style="background:none;border:none;color:#fff;font-size:1.2rem;">&times;</button></div>
+        <div class="modal-body">
+            <table class="excel-table">
+                <thead><tr><th>Code</th><th>Name</th><th>Order</th><th>Visible</th><th>Actions</th></tr></thead>
+                <tbody>
+                    {% for c in all_columns %}
+                    <tr>
+                        <td><code>{{ c.col_code }}</code></td>
+                        <td>
+                            <form method="post" action="{% url 'reports:column_update' %}" style="display:flex; gap:0.35rem; align-items:center;">
+                                {% csrf_token %}
+                                <input type="hidden" name="column_id" value="{{ c.column_id }}">
+                                <input type="text" name="column_name" value="{{ c.column_name }}" style="padding:0.2rem; width:150px;">
+                        </td>
+                        <td><input type="number" name="display_order" value="{{ c.display_order }}" style="padding:0.2rem; width:60px;"></td>
+                        <td><input type="checkbox" name="is_visible" value="1" {% if c.is_visible %}checked{% endif %}></td>
+                        <td style="display:flex; gap:0.35rem;">
+                                <button type="submit" class="btn" style="padding:0.2rem 0.5rem; font-size:0.75rem;">Save</button>
+                            </form>
+                            <form method="post" action="{% url 'reports:column_delete' %}" style="display:inline;">
+                                {% csrf_token %}
+                                <input type="hidden" name="column_id" value="{{ c.column_id }}">
+                                <button type="submit" class="btn btn-secondary" style="padding:0.2rem 0.5rem; font-size:0.75rem;">Delete</button>
+                            </form>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
 <!-- Formula Editor Modal -->
 <div class="modal-backdrop" id="tputFormulaModal" onclick="if(event.target===this) closeTputFormulaModal()">
     <div class="modal-card">
         <div class="modal-header">
-            <div>
-                <div id="tfmTitle" style="font-weight:700;">T'Put Formula Editor</div>
-                <div id="tfmSub" style="font-size:0.75rem; color:#93c5fd;"></div>
-            </div>
+            <div><div id="tfmTitle" style="font-weight:700;">T'Put Formula Editor</div><div id="tfmSub" style="font-size:0.75rem; color:#93c5fd;"></div></div>
             <button type="button" onclick="closeTputFormulaModal()" style="background:none;border:none;color:#fff;font-size:1.3rem;cursor:pointer;">&times;</button>
         </div>
         <div class="modal-body" id="tfmBody"></div>
     </div>
 </div>
 
-<!-- Three-Click Cell Identity Inspector Modal -->
+<!-- Three-Click Cell Identity Inspector + Mode + Multi-Tag Modal -->
 <div class="modal-backdrop" id="cellIdInspectorModal" onclick="if(event.target===this) closeCellIdInspector()">
-    <div class="modal-card" style="max-width:540px;">
+    <div class="modal-card" style="max-width:600px;">
         <div class="modal-header">
-            <div>
-                <div style="font-weight:700;">Cell Identity Inspector</div>
-                <div id="cidSub" style="font-size:0.75rem; color:#93c5fd;"></div>
-            </div>
+            <div><div style="font-weight:700;">Cell Identity, Mode &amp; Tag Inspector</div><div id="cidSub" style="font-size:0.75rem; color:#93c5fd;"></div></div>
             <button type="button" onclick="closeCellIdInspector()" style="background:none;border:none;color:#fff;font-size:1.3rem;cursor:pointer;">&times;</button>
         </div>
         <div class="modal-body" id="cidBody"></div>
@@ -116,6 +216,19 @@
 {% endif %}
 
 <script>
+const CURRENT_DATA_VERSION = {{ table_data.data_version }};
+setInterval(async () => {
+    try {
+        const r = await fetch("{% url 'reports:tput_sync_state' %}");
+        if (r.ok) {
+            const d = await r.json();
+            if (d.data_version && d.data_version > CURRENT_DATA_VERSION) {
+                document.getElementById('liveSyncBanner').style.display = 'block';
+            }
+        }
+    } catch (e) {}
+}, 5000);
+
 function filterTputRows() {
     const q = document.getElementById('tputSearch').value.toLowerCase();
     document.querySelectorAll('#tputTable tbody tr').forEach(tr => {
@@ -126,21 +239,24 @@ function filterTputRows() {
 }
 {% if is_admin %}
 const TPUT_CSRF = "{{ csrf_token }}";
+const ACTIVE_TAGS_LIST = [{% for t in active_tags %}{tag_id:{{ t.tag_id }},tag_name:"{{ t.tag_name|escapejs }}"}{% if not forloop.last %},{% endif %}{% endfor %}];
 let _verifiedTput = null;
 let _lastClickedKey = null;
 let _clickCount = 0;
 let _formulaClickTimer = null;
 
 function escH(s) { return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
-function cancelTputEdits() {
-    document.querySelectorAll('.tput-inline-input').forEach(inp => { inp.value = inp.getAttribute('data-orig') ?? ''; });
+function cancelTputEdits() { document.querySelectorAll('.tput-inline-input').forEach(inp => { inp.value = inp.getAttribute('data-orig') ?? ''; }); }
+
+async function loadCompatibleUnits(measId, targetSelectId) {
+    const sel = document.getElementById(targetSelectId);
+    const resp = await fetch(`{% url 'reports:compatible_units' %}?measurement_id=${encodeURIComponent(measId)}`);
+    const data = await resp.json();
+    sel.innerHTML = '<option value="">-- Optional --</option>' + (data.units || []).map(u => `<option value="${u.unit_id}">${escH(u.unit_symbol)} (${escH(u.unit_name)})</option>`).join('');
 }
 
 document.addEventListener('click', function(ev) {
-    if (!ev.target.closest('#tputTable')) {
-        _lastClickedKey = null;
-        _clickCount = 0;
-    }
+    if (!ev.target.closest('#tputTable')) { _lastClickedKey = null; _clickCount = 0; }
 });
 
 function _getCellMeta(td) {
@@ -155,189 +271,172 @@ function _getCellMeta(td) {
 
 function handleAdminCellClick(td, ev) {
     const key = td.getAttribute('data-cell-key');
-    if (_lastClickedKey === key) {
-        _clickCount += 1;
-    } else {
-        _lastClickedKey = key;
-        _clickCount = 1;
-    }
-
-    if (_formulaClickTimer) {
-        clearTimeout(_formulaClickTimer);
-        _formulaClickTimer = null;
-    }
-
+    if (_lastClickedKey === key) _clickCount += 1;
+    else { _lastClickedKey = key; _clickCount = 1; }
+    if (_formulaClickTimer) { clearTimeout(_formulaClickTimer); _formulaClickTimer = null; }
     if (_clickCount >= 3) {
-        _clickCount = 0;
-        _lastClickedKey = null;
+        _clickCount = 0; _lastClickedKey = null;
         closeTputFormulaModal();
         openCellIdInspector(td);
         return;
     }
-
     const m = _getCellMeta(td);
-    if (!m) return;
-    if (m.cell_type === 'FORMULA' || m.is_formula_allowed) {
-        _formulaClickTimer = setTimeout(() => {
-            openTputFormulaModal(td);
-        }, 280);
+    if (m && (m.cell_mode === 'FORMULA' || m.is_formula_allowed)) {
+        _formulaClickTimer = setTimeout(() => { openTputFormulaModal(td); }, 280);
     }
 }
 
-function closeCellIdInspector() {
-    document.getElementById('cellIdInspectorModal').classList.remove('open');
-}
-
+function closeCellIdInspector() { document.getElementById('cellIdInspectorModal').classList.remove('open'); }
 function openCellIdInspector(td) {
     const m = _getCellMeta(td);
     if (!m) return;
     document.getElementById('cidSub').textContent = `${m.sheet_name} | ${m.table_name} | Excel ${m.excel_cell}`;
-    const protText = m.is_editable ? 'Editable (Manual Input)' : (m.is_formula_allowed ? 'Formula-Driven (Read-Only Value)' : 'Protected (Read-Only)');
+    const tagOptions = ACTIVE_TAGS_LIST.map(t => `<option value="${t.tag_id}">${escH(t.tag_name)}</option>`).join('');
+    const tagRows = (m.tags || []).map(t => `
+        <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.78rem; padding:0.2rem 0; border-bottom:1px solid #f1f5f9;">
+            <span><code>${escH(t.tag_name)}</code> (${escH(t.role)}, ${escH(t.aggregation)})</span>
+            <button type="button" class="btn btn-secondary" style="padding:0.1rem 0.4rem; font-size:0.72rem;" onclick="removeCellTag('${escH(m.cell_id)}', ${t.mapping_id})">Remove</button>
+        </div>
+    `).join('') || '<div style="font-size:0.78rem; color:var(--muted);">No PHD tags mapped.</div>';
+
     document.getElementById('cidBody').innerHTML = `
         <div style="display:flex; justify-content:space-between; align-items:center; background:#f8fafc; border:1px solid var(--border); padding:0.55rem 0.75rem; border-radius:6px; margin-bottom:0.75rem;">
-            <div>
-                <div style="font-size:0.7rem; color:var(--muted); font-weight:700; text-transform:uppercase;">Unique Cell ID</div>
-                <code id="cidCopyTarget" style="font-size:0.95rem; font-weight:700; color:var(--navy);">${escH(m.cell_id)}</code>
-            </div>
+            <div><div style="font-size:0.7rem; color:var(--muted); font-weight:700;">UNIQUE CELL ID</div><code style="font-size:0.95rem; font-weight:700; color:var(--navy);">${escH(m.cell_id)}</code></div>
             <button type="button" class="btn" id="cidCopyBtn" onclick="copyCellId('${escH(m.cell_id)}')">Copy Cell ID</button>
         </div>
         <div class="modal-grid">
-            <div><strong>Sheet Name:</strong> ${escH(m.sheet_name)}</div>
-            <div><strong>Table Name:</strong> ${escH(m.table_name)}</div>
-            <div><strong>Row Name:</strong> ${escH(m.row_name)}</div>
-            <div><strong>Column Name:</strong> ${escH(m.column_name)}</div>
-            <div><strong>Cell Type:</strong> ${escH(m.cell_type)}</div>
-            <div><strong>Data Source:</strong> ${escH(m.data_source)}</div>
+            <div><strong>Sheet:</strong> ${escH(m.sheet_name)}</div>
+            <div><strong>Table:</strong> ${escH(m.table_name)}</div>
+            <div><strong>Row:</strong> ${escH(m.row_name)}</div>
+            <div><strong>Column:</strong> ${escH(m.column_name)}</div>
+            <div><strong>Mode:</strong> ${escH(m.cell_mode)}</div>
+            <div><strong>Data Type / Unit:</strong> ${escH(m.data_type)} / ${escH(m.unit_symbol)}</div>
             <div><strong>Current Value:</strong> <strong>${escH(m.current_value)}</strong></div>
             <div><strong>Active Formula:</strong> <code>${escH(m.formula_expression || 'N/A')}</code></div>
-            <div><strong>Editability / Protection:</strong> ${escH(protText)}</div>
-            <div><strong>Excel Coordinate:</strong> <code>${escH(m.excel_cell)}</code></div>
         </div>
-        <div style="text-align:right; margin-top:0.75rem;">
-            <button type="button" class="btn btn-secondary" onclick="closeCellIdInspector()">Close</button>
+        <div style="margin-top:0.65rem; padding-top:0.5rem; border-top:1px solid #e2e8f0; display:flex; gap:0.5rem; align-items:center;">
+            <strong style="font-size:0.8rem;">Switch Mode:</strong>
+            <select id="cidModeSel" style="padding:0.25rem;">
+                <option value="MANUAL" ${m.cell_mode==='MANUAL'?'selected':''}>MANUAL</option>
+                <option value="FORMULA" ${m.cell_mode==='FORMULA'?'selected':''}>FORMULA</option>
+                <option value="SOURCE" ${m.cell_mode==='SOURCE'?'selected':''}>SOURCE</option>
+                <option value="PROTECTED" ${m.cell_mode==='PROTECTED'?'selected':''}>PROTECTED</option>
+            </select>
+            <button type="button" class="btn" style="padding:0.25rem 0.6rem; font-size:0.78rem;" onclick="switchMode('${escH(m.cell_id)}')">Apply Mode</button>
         </div>
+        <div style="margin-top:0.65rem; padding-top:0.5rem; border-top:1px solid #e2e8f0;">
+            <strong style="font-size:0.8rem;">Mapped PHD Tags:</strong>
+            <div id="cidTagList" style="margin:0.35rem 0;">${tagRows}</div>
+            <div style="display:flex; gap:0.35rem; flex-wrap:wrap; margin-top:0.35rem;">
+                <select id="cidAddTagSel" style="padding:0.25rem; max-width:220px;">${tagOptions}</select>
+                <select id="cidAddTagAgg" style="padding:0.25rem;"><option value="NONE">NONE</option><option value="AVG">AVG</option><option value="SUM">SUM</option><option value="MIN">MIN</option><option value="MAX">MAX</option></select>
+                <button type="button" class="btn" style="padding:0.25rem 0.6rem; font-size:0.78rem;" onclick="addCellTag('${escH(m.cell_id)}')">+ Add Tag</button>
+            </div>
+        </div>
+        <div style="text-align:right; margin-top:0.75rem;"><button type="button" class="btn btn-secondary" onclick="closeCellIdInspector()">Close</button></div>
     `;
     document.getElementById('cellIdInspectorModal').classList.add('open');
 }
 
+async function switchMode(cid) {
+    const mode = document.getElementById('cidModeSel').value;
+    const r = await fetch("{% url 'reports:cell_mode_switch' %}", {
+        method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRFToken': TPUT_CSRF},
+        body: JSON.stringify({cell_id: cid, new_mode: mode}),
+    });
+    if (r.ok) window.location.reload();
+}
+async function addCellTag(cid) {
+    const tid = document.getElementById('cidAddTagSel').value;
+    const agg = document.getElementById('cidAddTagAgg').value;
+    const r = await fetch("{% url 'reports:cell_tag_mapping' %}", {
+        method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRFToken': TPUT_CSRF},
+        body: JSON.stringify({action: 'add', cell_id: cid, tag_id: tid, aggregation: agg}),
+    });
+    if (r.ok) window.location.reload();
+}
+async function removeCellTag(cid, mid) {
+    const r = await fetch("{% url 'reports:cell_tag_mapping' %}", {
+        method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRFToken': TPUT_CSRF},
+        body: JSON.stringify({action: 'remove', cell_id: cid, mapping_id: mid}),
+    });
+    if (r.ok) window.location.reload();
+}
 function copyCellId(cid) {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(cid);
-    }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(cid);
     const btn = document.getElementById('cidCopyBtn');
-    if (btn) {
-        btn.textContent = 'Copied!';
-        setTimeout(() => { btn.textContent = 'Copy Cell ID'; }, 1500);
-    }
+    if (btn) { btn.textContent = 'Copied!'; setTimeout(() => { btn.textContent = 'Copy Cell ID'; }, 1500); }
 }
 
-function closeTputFormulaModal() {
-    document.getElementById('tputFormulaModal').classList.remove('open');
-    _verifiedTput = null;
-}
-
+function closeTputFormulaModal() { document.getElementById('tputFormulaModal').classList.remove('open'); _verifiedTput = null; }
 function openTputFormulaModal(td) {
     const m = _getCellMeta(td);
     if (!m) return;
     _verifiedTput = null;
-    document.getElementById('tfmTitle').textContent = m.formula_id ? `Formula Editor — ${m.formula_id}` : `Formula Cell — ${m.excel_cell}`;
-    document.getElementById('tfmSub').textContent = `${m.process_name} | ${m.field_label} | Cell ID: ${m.cell_id}`;
-    if (!m.formula_id) {
-        document.getElementById('tfmBody').innerHTML = `<p style="font-size:0.85rem;">No active formula is defined in Excel/MySQL for <strong>${escH(m.cell_id)}</strong> (${escH(m.excel_cell)}).</p>
-            <div style="text-align:right;"><button type="button" class="btn btn-secondary" onclick="closeTputFormulaModal()">Close</button></div>`;
-    } else {
-        document.getElementById('tfmBody').innerHTML = `
-            <div class="modal-grid">
-                <div><strong>Cell ID:</strong> <code>${escH(m.cell_id)}</code></div>
-                <div><strong>Formula ID:</strong> <code>${escH(m.formula_id)}</code></div>
-                <div><strong>Current Value:</strong> <strong>${escH(m.current_value)}</strong></div>
-                <div><strong>Version:</strong> v${escH(m.formula_version)}</div>
-                <div><strong>Referenced Inputs:</strong> ${escH(m.referenced_inputs)}</div>
-                <div><strong>Status:</strong> ${escH(m.calc_status)}</div>
-            </div>
-            <div style="margin-top:0.55rem; font-size:0.8rem;">
-                <strong>Original Excel Formula:</strong> <code>${escH(m.original_excel_formula)}</code>
-            </div>
-            <div style="margin-top:0.6rem;">
-                <label style="font-size:0.75rem; font-weight:700; color:var(--muted);">Insert Cross-Row / Cross-Sheet Cell ID Reference</label>
-                <input type="text" id="cidAutoInput" placeholder="Search sheet, row, column or Cell ID..." oninput="searchCellAutocomplete(this.value)" style="width:100%; margin-top:0.2rem; padding:0.3rem;">
-                <div id="cidAutoResults" style="max-height:110px; overflow-y:auto; border:1px solid #e2e8f0; border-radius:4px; display:none; background:#fff; margin-top:0.2rem;"></div>
-            </div>
-            <div style="margin-top:0.6rem;">
-                <label style="font-size:0.75rem; font-weight:700; color:var(--muted);">Current MySQL Formula (supports Excel refs or [CELL_ID])</label>
-                <textarea id="tfmExpr" rows="2" style="width:100%; font-family:Consolas,monospace; margin-top:0.2rem; padding:0.35rem;" oninput="resetTputPreview()">${escH(m.formula_expression)}</textarea>
-                <input type="text" id="tfmReason" placeholder="Change reason (for audit log)" style="width:100%; margin-top:0.35rem; padding:0.3rem;">
-            </div>
-            <div id="tfmPreview" style="display:none; margin-top:0.6rem;"></div>
-            <div style="display:flex; gap:0.5rem; justify-content:flex-end; margin-top:0.75rem;">
-                <button type="button" class="btn btn-secondary" onclick="closeTputFormulaModal()">Cancel</button>
-                <button type="button" class="btn" onclick="verifyTputFormula('${escH(m.formula_id)}')">Verify &amp; Preview</button>
-                <button type="button" class="btn" id="tfmConfirmBtn" disabled style="opacity:0.5;" onclick="confirmTputFormula()">Confirm &amp; Save</button>
-            </div>
-        `;
-    }
+    document.getElementById('tfmTitle').textContent = m.formula_id ? `Formula Editor — ${m.formula_id}` : `Formula Cell — ${m.cell_id}`;
+    document.getElementById('tfmSub').textContent = `${m.row_name} | ${m.column_name} | Cell ID: ${m.cell_id}`;
+    document.getElementById('tfmBody').innerHTML = `
+        <div class="modal-grid">
+            <div><strong>Cell ID:</strong> <code>${escH(m.cell_id)}</code></div>
+            <div><strong>Formula ID:</strong> <code>${escH(m.formula_id || 'N/A')}</code></div>
+            <div><strong>Current Value:</strong> <strong>${escH(m.current_value)}</strong></div>
+            <div><strong>Version:</strong> v${escH(m.formula_version)}</div>
+            <div><strong>Referenced Inputs:</strong> ${escH(m.referenced_inputs)}</div>
+            <div><strong>Status:</strong> ${escH(m.calc_status)}</div>
+        </div>
+        <div style="margin-top:0.55rem; font-size:0.8rem;"><strong>Original Excel Formula:</strong> <code>${escH(m.original_excel_formula || 'N/A')}</code></div>
+        <div style="margin-top:0.6rem;">
+            <label style="font-size:0.75rem; font-weight:700; color:var(--muted);">Insert Cell ID Reference</label>
+            <input type="text" id="cidAutoInput" placeholder="Search row, column or Cell ID..." oninput="searchCellAutocomplete(this.value)" style="width:100%; margin-top:0.2rem; padding:0.3rem;">
+            <div id="cidAutoResults" style="max-height:110px; overflow-y:auto; border:1px solid #e2e8f0; border-radius:4px; display:none; background:#fff; margin-top:0.2rem;"></div>
+        </div>
+        <div style="margin-top:0.6rem;">
+            <label style="font-size:0.75rem; font-weight:700; color:var(--muted);">Formula Expression (supports Excel refs, [CELL_ID], ranges, SUM, IF, AVERAGE...)</label>
+            <textarea id="tfmExpr" rows="2" style="width:100%; font-family:Consolas,monospace; margin-top:0.2rem; padding:0.35rem;" oninput="resetTputPreview()">${escH(m.formula_expression)}</textarea>
+            <input type="text" id="tfmReason" placeholder="Change reason" style="width:100%; margin-top:0.35rem; padding:0.3rem;">
+        </div>
+        <div id="tfmPreview" style="display:none; margin-top:0.6rem;"></div>
+        <div style="display:flex; gap:0.5rem; justify-content:flex-end; margin-top:0.75rem;">
+            <button type="button" class="btn btn-secondary" onclick="closeTputFormulaModal()">Cancel</button>
+            <button type="button" class="btn" onclick="verifyTputFormula('${escH(m.formula_id)}')">Verify &amp; Preview</button>
+            <button type="button" class="btn" id="tfmConfirmBtn" disabled style="opacity:0.5;" onclick="confirmTputFormula()">Confirm &amp; Save</button>
+        </div>
+    `;
     document.getElementById('tputFormulaModal').classList.add('open');
 }
-
 async function searchCellAutocomplete(q) {
     const box = document.getElementById('cidAutoResults');
-    if (!q.trim()) { box.style.display = 'none'; box.innerHTML = ''; return; }
+    if (!q.trim()) { box.style.display = 'none'; return; }
     const resp = await fetch(`{% url 'reports:cell_registry_search' %}?q=${encodeURIComponent(q)}`);
     const data = await resp.json();
     if (!data.results || !data.results.length) { box.style.display = 'none'; return; }
     box.style.display = 'block';
-    box.innerHTML = data.results.map(r => `
-        <div onclick="insertCellRef('${escH(r.cell_id)}')" style="padding:0.3rem 0.5rem; cursor:pointer; font-size:0.78rem; border-bottom:1px solid #f1f5f9;">
-            <strong>${escH(r.sheet_name)}</strong> &rsaquo; ${escH(r.row_name)} &rsaquo; ${escH(r.column_name)}
-            <code style="float:right; color:var(--blue);">[${escH(r.cell_id)}]</code>
-        </div>
-    `).join('');
+    box.innerHTML = data.results.map(r => `<div onclick="insertCellRef('${escH(r.cell_id)}')" style="padding:0.3rem 0.5rem; cursor:pointer; font-size:0.78rem; border-bottom:1px solid #f1f5f9;"><strong>${escH(r.row_name)}</strong> &rsaquo; ${escH(r.column_name)} <code style="float:right; color:var(--blue);">[${escH(r.cell_id)}]</code></div>`).join('');
 }
-
 function insertCellRef(cid) {
     const ta = document.getElementById('tfmExpr');
-    if (ta) {
-        ta.value = ta.value + `[${cid}]`;
-        resetTputPreview();
-    }
-    const box = document.getElementById('cidAutoResults');
-    if (box) box.style.display = 'none';
+    if (ta) { ta.value += `[${cid}]`; resetTputPreview(); }
+    document.getElementById('cidAutoResults').style.display = 'none';
 }
-
-function resetTputPreview() {
-    _verifiedTput = null;
-    const b = document.getElementById('tfmConfirmBtn');
-    if (b) { b.disabled = true; b.style.opacity = '0.5'; }
-}
+function resetTputPreview() { _verifiedTput = null; const b = document.getElementById('tfmConfirmBtn'); if (b) { b.disabled = true; b.style.opacity = '0.5'; } }
 async function verifyTputFormula(fid) {
     const expr = document.getElementById('tfmExpr').value;
     const area = document.getElementById('tfmPreview');
     area.style.display = 'block';
     const resp = await fetch("{% url 'reports:tput_formula_preview' %}", {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json', 'X-CSRFToken': TPUT_CSRF},
+        method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRFToken': TPUT_CSRF},
         body: JSON.stringify({formula_id: fid, formula_expression: expr}),
     });
     const d = await resp.json();
-    if (!d.valid) {
-        resetTputPreview();
-        area.innerHTML = `<div style="background:#fef2f2;color:#991b1b;padding:0.5rem;border-radius:4px;font-size:0.8rem;">${(d.errors||[]).map(escH).join('<br>')}</div>`;
-        return;
-    }
+    if (!d.valid) { resetTputPreview(); area.innerHTML = `<div style="background:#fef2f2;color:#991b1b;padding:0.5rem;border-radius:4px;font-size:0.8rem;">${(d.errors||[]).map(escH).join('<br>')}</div>`; return; }
     _verifiedTput = {formula_id: fid, formula_expression: d.proposed_formula, change_reason: document.getElementById('tfmReason').value};
-    const b = document.getElementById('tfmConfirmBtn');
-    b.disabled = false; b.style.opacity = '1';
-    const ds = (d.affected_downstream || []).map(x => `<li>${escH(x.cell)}: ${escH(x.previous)} &rarr; <strong>${escH(x.preview)}</strong></li>`).join('');
-    area.innerHTML = `<div style="background:#f0fdf4;color:#166534;padding:0.5rem;border-radius:4px;font-size:0.8rem;">
-        <strong>Verified!</strong> Old: <code>${escH(d.previous_formula)}</code> (${escH(d.previous_result)}) &rarr; New: <code>${escH(d.proposed_formula)}</code> (<strong>${escH(d.preview_result)}</strong>)
-        ${ds ? `<ul style="margin:0.25rem 0 0 1rem;">${ds}</ul>` : ''}
-    </div>`;
+    const b = document.getElementById('tfmConfirmBtn'); b.disabled = false; b.style.opacity = '1';
+    area.innerHTML = `<div style="background:#f0fdf4;color:#166534;padding:0.5rem;border-radius:4px;font-size:0.8rem;"><strong>Verified!</strong> ${escH(d.previous_result)} &rarr; <strong>${escH(d.preview_result)}</strong></div>`;
 }
 async function confirmTputFormula() {
     if (!_verifiedTput) return;
     const resp = await fetch("{% url 'reports:tput_formula_save' %}", {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json', 'X-CSRFToken': TPUT_CSRF},
+        method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRFToken': TPUT_CSRF},
         body: JSON.stringify(_verifiedTput),
     });
     const d = await resp.json();

@@ -17,6 +17,9 @@
         <a href="{% url 'reports:tput' %}" class="{% if active_nav == 'tput' %}active{% endif %}">T'Put Report</a>
         {% if is_admin %}
             <div class="sidebar-section" style="margin-top:0.5rem;">Administration</div>
+            <a href="{% url 'reports:unit_management' %}" class="{% if active_nav == 'unit_management' %}active{% endif %}">Unit Management</a>
+            <a href="{% url 'reports:tag_management' %}" class="{% if active_nav == 'tag_management' %}active{% endif %}">Tag Management</a>
+            <a href="{% url 'reports:audit_history' %}" class="{% if active_nav == 'audit_history' %}active{% endif %}">Audit History</a>
             <a href="{% url 'accounts:user_management' %}" class="{% if active_nav == 'user_management' %}active{% endif %}">User Management</a>
         {% endif %}
     </aside>
