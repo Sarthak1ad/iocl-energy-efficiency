@@ -59,7 +59,7 @@
                         <td class="{% if cell.is_numeric %}num{% endif %} {% if is_admin and cell.is_formula %}formula-clickable{% endif %}"
                             data-cell-key="{{ cell.cell_id }}"
                             style="{% if cell.is_source %}background:#ecfdf5;{% elif cell.is_formula %}background:#f1f5f9;{% elif is_admin and cell.editable %}background:#eff6ff;{% endif %}"
-                            {% if is_admin %}onclick="handleAdminCellClick(this, event)"{% endif %}>
+                            {% if is_admin %}onclick="handleAdminCellClick(this, event)" ondblclick="handleAdminCellDblClick(this, event)"{% endif %}>
                             {% if is_admin and cell.editable %}
                                 <input type="hidden" name="ver__{{ cell.cell_id }}" value="{{ cell.version }}">
                                 <input type="text" name="cell__{{ cell.cell_id }}" value="{{ cell.display }}"
@@ -87,7 +87,7 @@
             <button type="submit" class="btn">Save</button>
             <button type="button" class="btn btn-secondary" onclick="cancelTputEdits()">Cancel</button>
             <span style="font-size:0.78rem; color:var(--muted);">
-                Click Formula cell to edit formula. Triple-click any cell to inspect Cell ID, switch Mode, or manage Tags.
+                Single-click Formula cell to edit formula, Manual cell to edit value, Source/Protected cell to select. Double-click any cell to open Cell Inspector.
             </span>
         </div>
     </form>
@@ -215,6 +215,9 @@
 </div>
 {% endif %}
 
+<style>
+#tputTable td.cell-selected { outline: 2px solid var(--blue) !important; outline-offset: -2px; }
+</style>
 <script>
 const CURRENT_DATA_VERSION = {{ table_data.data_version }};
 setInterval(async () => {
@@ -241,9 +244,8 @@ function filterTputRows() {
 const TPUT_CSRF = "{{ csrf_token }}";
 const ACTIVE_TAGS_LIST = [{% for t in active_tags %}{tag_id:{{ t.tag_id }},tag_name:"{{ t.tag_name|escapejs }}"}{% if not forloop.last %},{% endif %}{% endfor %}];
 let _verifiedTput = null;
-let _lastClickedKey = null;
-let _clickCount = 0;
 let _formulaClickTimer = null;
+let _selectedCellTd = null;
 
 function escH(s) { return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 function cancelTputEdits() { document.querySelectorAll('.tput-inline-input').forEach(inp => { inp.value = inp.getAttribute('data-orig') ?? ''; }); }
@@ -255,8 +257,17 @@ async function loadCompatibleUnits(measId, targetSelectId) {
     sel.innerHTML = '<option value="">-- Optional --</option>' + (data.units || []).map(u => `<option value="${u.unit_id}">${escH(u.unit_symbol)} (${escH(u.unit_name)})</option>`).join('');
 }
 
+function selectAdminCell(td) {
+    if (_selectedCellTd && _selectedCellTd !== td) _selectedCellTd.classList.remove('cell-selected');
+    _selectedCellTd = td;
+    if (td) td.classList.add('cell-selected');
+}
+
 document.addEventListener('click', function(ev) {
-    if (!ev.target.closest('#tputTable')) { _lastClickedKey = null; _clickCount = 0; }
+    if (!ev.target.closest('#tputTable') && _selectedCellTd) {
+        _selectedCellTd.classList.remove('cell-selected');
+        _selectedCellTd = null;
+    }
 });
 
 function _getCellMeta(td) {
@@ -270,20 +281,30 @@ function _getCellMeta(td) {
 }
 
 function handleAdminCellClick(td, ev) {
-    const key = td.getAttribute('data-cell-key');
-    if (_lastClickedKey === key) _clickCount += 1;
-    else { _lastClickedKey = key; _clickCount = 1; }
+    // Ignore 2nd+ click of a double-click so Formula Editor never opens on dblclick
+    if (ev && ev.detail >= 2) return;
     if (_formulaClickTimer) { clearTimeout(_formulaClickTimer); _formulaClickTimer = null; }
-    if (_clickCount >= 3) {
-        _clickCount = 0; _lastClickedKey = null;
-        closeTputFormulaModal();
-        openCellIdInspector(td);
-        return;
-    }
+    selectAdminCell(td);
     const m = _getCellMeta(td);
-    if (m && (m.cell_mode === 'FORMULA' || m.is_formula_allowed)) {
-        _formulaClickTimer = setTimeout(() => { openTputFormulaModal(td); }, 280);
+    if (!m) return;
+    if (m.cell_mode === 'FORMULA') {
+        _formulaClickTimer = setTimeout(() => {
+            _formulaClickTimer = null;
+            openTputFormulaModal(td);
+        }, 230);
+    } else if (m.cell_mode === 'MANUAL') {
+        const inp = td.querySelector('.tput-inline-input');
+        if (inp && document.activeElement !== inp) inp.focus();
     }
+    // SOURCE and PROTECTED: select/view only
+}
+
+function handleAdminCellDblClick(td, ev) {
+    if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+    if (_formulaClickTimer) { clearTimeout(_formulaClickTimer); _formulaClickTimer = null; }
+    closeTputFormulaModal();
+    selectAdminCell(td);
+    openCellIdInspector(td);
 }
 
 function closeCellIdInspector() { document.getElementById('cellIdInspectorModal').classList.remove('open'); }
@@ -299,6 +320,14 @@ function openCellIdInspector(td) {
         </div>
     `).join('') || '<div style="font-size:0.78rem; color:var(--muted);">No PHD tags mapped.</div>';
 
+    const allModes = ['MANUAL', 'FORMULA', 'SOURCE', 'PROTECTED'];
+    const elig = m.eligible_modes || allModes;
+    const modeOptions = allModes.map(md => {
+        const isElig = elig.includes(md) || md === m.cell_mode;
+        const note = !isElig ? (md === 'SOURCE' ? ' (Needs Tag)' : ' (Locked)') : '';
+        return `<option value="${md}" ${m.cell_mode===md?'selected':''} ${!isElig?'disabled':''}>${md}${note}</option>`;
+    }).join('');
+
     document.getElementById('cidBody').innerHTML = `
         <div style="display:flex; justify-content:space-between; align-items:center; background:#f8fafc; border:1px solid var(--border); padding:0.55rem 0.75rem; border-radius:6px; margin-bottom:0.75rem;">
             <div><div style="font-size:0.7rem; color:var(--muted); font-weight:700;">UNIQUE CELL ID</div><code style="font-size:0.95rem; font-weight:700; color:var(--navy);">${escH(m.cell_id)}</code></div>
@@ -309,20 +338,21 @@ function openCellIdInspector(td) {
             <div><strong>Table:</strong> ${escH(m.table_name)}</div>
             <div><strong>Row:</strong> ${escH(m.row_name)}</div>
             <div><strong>Column:</strong> ${escH(m.column_name)}</div>
-            <div><strong>Mode:</strong> ${escH(m.cell_mode)}</div>
+            <div><strong>Current Mode:</strong> <span class="badge" style="background:#dbeafe;color:#1e40af;padding:0.1rem 0.45rem;border-radius:4px;">${escH(m.cell_mode)}</span></div>
             <div><strong>Data Type / Unit:</strong> ${escH(m.data_type)} / ${escH(m.unit_symbol)}</div>
             <div><strong>Current Value:</strong> <strong>${escH(m.current_value)}</strong></div>
-            <div><strong>Active Formula:</strong> <code>${escH(m.formula_expression || 'N/A')}</code></div>
+            <div><strong>Source Info:</strong> ${escH(m.source_info || m.data_source || 'N/A')}</div>
+            <div style="grid-column:1/-1;"><strong>Active Formula:</strong> <code>${escH(m.formula_expression || 'N/A')}</code></div>
+            <div style="grid-column:1/-1;"><strong>Available Transitions:</strong> ${escH(elig.join(', '))}</div>
         </div>
-        <div style="margin-top:0.65rem; padding-top:0.5rem; border-top:1px solid #e2e8f0; display:flex; gap:0.5rem; align-items:center;">
-            <strong style="font-size:0.8rem;">Switch Mode:</strong>
-            <select id="cidModeSel" style="padding:0.25rem;">
-                <option value="MANUAL" ${m.cell_mode==='MANUAL'?'selected':''}>MANUAL</option>
-                <option value="FORMULA" ${m.cell_mode==='FORMULA'?'selected':''}>FORMULA</option>
-                <option value="SOURCE" ${m.cell_mode==='SOURCE'?'selected':''}>SOURCE</option>
-                <option value="PROTECTED" ${m.cell_mode==='PROTECTED'?'selected':''}>PROTECTED</option>
-            </select>
-            <button type="button" class="btn" style="padding:0.25rem 0.6rem; font-size:0.78rem;" onclick="switchMode('${escH(m.cell_id)}')">Apply Mode</button>
+        <div style="margin-top:0.65rem; padding-top:0.5rem; border-top:1px solid #e2e8f0;">
+            <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
+                <strong style="font-size:0.8rem;">Switch Mode:</strong>
+                <select id="cidModeSel" style="padding:0.25rem;" ${m.is_master_protected?'disabled':''}>${modeOptions}</select>
+                <input type="text" id="cidModeReason" placeholder="Reason (optional)" style="padding:0.25rem 0.4rem; font-size:0.78rem; flex:1; min-width:130px;">
+                <button type="button" class="btn" style="padding:0.25rem 0.6rem; font-size:0.78rem;" ${m.is_master_protected?'disabled':''} onclick="switchMode('${escH(m.cell_id)}', '${escH(m.cell_mode)}')">Apply Mode</button>
+            </div>
+            <div id="cidModeStatus" style="margin-top:0.35rem; font-size:0.78rem;"></div>
         </div>
         <div style="margin-top:0.65rem; padding-top:0.5rem; border-top:1px solid #e2e8f0;">
             <strong style="font-size:0.8rem;">Mapped PHD Tags:</strong>
@@ -338,13 +368,31 @@ function openCellIdInspector(td) {
     document.getElementById('cellIdInspectorModal').classList.add('open');
 }
 
-async function switchMode(cid) {
+async function switchMode(cid, oldMode) {
     const mode = document.getElementById('cidModeSel').value;
+    const reason = (document.getElementById('cidModeReason')?.value || '').trim();
+    const statusEl = document.getElementById('cidModeStatus');
+    let confirmed = true;
+    if (mode !== oldMode && (mode === 'PROTECTED' || oldMode === 'PROTECTED')) {
+        confirmed = window.confirm(`Confirm mode change for ${cid}: ${oldMode} -> ${mode}? History and mappings will be preserved.`);
+        if (!confirmed) return;
+    }
     const r = await fetch("{% url 'reports:cell_mode_switch' %}", {
         method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRFToken': TPUT_CSRF},
-        body: JSON.stringify({cell_id: cid, new_mode: mode}),
+        body: JSON.stringify({cell_id: cid, new_mode: mode, confirmed: confirmed, change_reason: reason}),
     });
-    if (r.ok) window.location.reload();
+    const d = await r.json();
+    if (r.ok && d.ok) {
+        if (d.open_formula_editor) {
+            const url = new URL(window.location.href);
+            url.searchParams.set('open_formula', cid);
+            window.location.href = url.toString();
+        } else {
+            window.location.reload();
+        }
+    } else if (statusEl) {
+        statusEl.innerHTML = `<span style="color:#991b1b;">${escH(d.error || 'Mode switch rejected.')}</span>`;
+    }
 }
 async function addCellTag(cid) {
     const tid = document.getElementById('cidAddTagSel').value;
@@ -370,6 +418,8 @@ function copyCellId(cid) {
 
 function closeTputFormulaModal() { document.getElementById('tputFormulaModal').classList.remove('open'); _verifiedTput = null; }
 function openTputFormulaModal(td) {
+    const modal = document.getElementById('tputFormulaModal');
+    if (modal.classList.contains('open')) return;
     const m = _getCellMeta(td);
     if (!m) return;
     _verifiedTput = null;
@@ -440,9 +490,22 @@ async function confirmTputFormula() {
         body: JSON.stringify(_verifiedTput),
     });
     const d = await resp.json();
-    if (d.saved) window.location.reload();
+    if (d.saved) {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('open_formula');
+        window.location.href = url.toString();
+    }
     else alert((d.errors || ['Save failed']).join(', '));
 }
+
+document.addEventListener('DOMContentLoaded', () => {
+    const params = new URLSearchParams(window.location.search);
+    const openCid = params.get('open_formula');
+    if (openCid) {
+        const td = document.querySelector(`#tputTable td[data-cell-key="${CSS.escape(openCid)}"]`);
+        if (td) openTputFormulaModal(td);
+    }
+});
 {% endif %}
 </script>
 {% endblock %}

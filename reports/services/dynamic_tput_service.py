@@ -1,12 +1,15 @@
 """Fully database-driven T'Put service: dynamic columns/rows, modes, multi-tag, units, optimistic locking & audit."""
 
 from datetime import date, timedelta
+import json
 import re
 from typing import Any
 
 from django.contrib.auth.models import User
 from django.db import transaction
 from django.db.models import F
+
+from accounts.models import is_portal_admin
 
 from database.mysql_connection import get_mysql_connection
 from database.mysql_read_service import fetch_all
@@ -35,6 +38,27 @@ def _fmt_val(val: Any) -> str:
     if isinstance(val, float):
         return f"{val:,.4f}".rstrip("0").rstrip(".") if abs(val) < 1000 else f"{val:,.2f}"
     return str(val)
+
+
+PROTECTED_MASTER_FIELDS = {
+    "PROCESS",
+    "PROCESS_TYPE",
+    "UNIT_CAP_BASIS",
+    "FEED_STREAMS",
+    "TAG",
+    "TAG_UOM",
+    "UOM",
+    "UOM_BASIS",
+}
+
+
+def _eligible_modes_for_cell(field_id: str, has_tags: bool) -> list[str]:
+    if field_id in PROTECTED_MASTER_FIELDS:
+        return ["PROTECTED"]
+    modes = ["MANUAL", "FORMULA", "PROTECTED"]
+    if has_tags:
+        modes.insert(2, "SOURCE")
+    return modes
 
 
 def _safe_code(text: str) -> str:
@@ -213,6 +237,9 @@ def get_dynamic_tput_table(report_date: date, include_hidden_cols: bool = False)
                 "unit_symbol": col.unit.unit_symbol if col.unit else "-",
                 "measurement_name": col.measurement.measurement_name if col.measurement else "-",
                 "data_source": reg.data_source,
+                "source_info": f"PHD Tag ({len(c_tags)} mapped)" if c_tags else (reg.data_source or "N/A"),
+                "is_master_protected": reg.field_id in PROTECTED_MASTER_FIELDS,
+                "eligible_modes": _eligible_modes_for_cell(reg.field_id, bool(c_tags)),
                 "is_editable": is_manual,
                 "is_formula_allowed": is_formula,
                 "is_protected": mode == "PROTECTED",
@@ -326,8 +353,12 @@ def switch_cell_mode(
     cell_id: str,
     new_mode: str,
     user: User,
+    confirmed: bool = False,
+    change_reason: str = "",
 ) -> dict[str, Any]:
-    """Switch a cell between MANUAL, FORMULA, SOURCE, PROTECTED while preserving values & formulas."""
+    """Switch a cell between MANUAL, FORMULA, SOURCE, PROTECTED while preserving values, formulas & tag mappings."""
+    if not is_portal_admin(user):
+        return {"ok": False, "error": "Admin authorization required to switch cell mode."}
     if new_mode not in ("MANUAL", "FORMULA", "SOURCE", "PROTECTED"):
         return {"ok": False, "error": f"Invalid mode: {new_mode}"}
 
@@ -340,7 +371,37 @@ def switch_cell_mode(
         )
         old_mode = dv.cell_mode
         if old_mode == new_mode:
-            return {"ok": True, "mode": new_mode}
+            return {"ok": True, "mode": new_mode, "old_mode": old_mode, "open_formula_editor": False}
+
+        # Master-data / identifier cells cannot be switched out of PROTECTED
+        if reg.field_id in PROTECTED_MASTER_FIELDS and new_mode != "PROTECTED":
+            return {
+                "ok": False,
+                "error": f"Cell {cell_id} ({reg.column_name}) is protected master data and cannot be switched to {new_mode}.",
+            }
+
+        # SOURCE mode requires at least one active tag mapping
+        if new_mode == "SOURCE":
+            has_tag = CellTagMapping.objects.filter(cell=reg, is_active=True).exists()
+            if not has_tag:
+                return {
+                    "ok": False,
+                    "error": "Cannot switch to SOURCE: no active PHD tag mapping configured. Add a tag mapping first.",
+                }
+
+        # Transitions to or from PROTECTED require explicit Admin confirmation
+        if (new_mode == "PROTECTED" or old_mode == "PROTECTED") and not confirmed:
+            return {
+                "ok": False,
+                "error": "Confirmation required to switch to or from PROTECTED mode.",
+            }
+
+        coord = reg.excel_coordinate or reg.cell_id
+        prev_formula = (
+            TPutFormula.objects.filter(excel_cell=coord).first()
+            or TPutFormula.objects.filter(formula_id=f"FRM_{reg.cell_id}"[:40]).first()
+        )
+        prev_val = dv.numeric_value if dv.numeric_value is not None else dv.text_value
 
         dv.cell_mode = new_mode
         dv.version += 1
@@ -353,10 +414,13 @@ def switch_cell_mode(
         reg.is_protected = new_mode in ("SOURCE", "PROTECTED")
         reg.save()
 
-        # Ensure TPutFormula record exists if switching to FORMULA mode
+        # Preserve existing TPutFormula if present; only create draft if missing when switching to FORMULA
         if new_mode == "FORMULA":
-            coord = reg.excel_coordinate or reg.cell_id
-            if not TPutFormula.objects.filter(excel_cell=coord).exists():
+            if prev_formula:
+                if not prev_formula.is_active:
+                    prev_formula.is_active = True
+                    prev_formula.save(update_fields=["is_active", "updated_at"])
+            else:
                 TPutFormula.objects.create(
                     formula_id=f"FRM_{reg.cell_id}"[:40],
                     row_index=0,
@@ -371,18 +435,34 @@ def switch_cell_mode(
                 )
             _get_cached_tput_formulas.cache_clear()
 
+        new_val = dv.numeric_value if dv.numeric_value is not None else dv.text_value
         GovernanceAuditLog.objects.create(
             event_type="MODE_SWITCH",
             target_id=cell_id,
             cell_id=cell_id,
-            old_value=old_mode,
-            new_value=new_mode,
+            old_value=json.dumps({
+                "mode": old_mode,
+                "value": prev_val,
+                "formula_id": prev_formula.formula_id if prev_formula else None,
+                "formula": prev_formula.formula_expression if prev_formula else None,
+            }, default=str),
+            new_value=json.dumps({
+                "mode": new_mode,
+                "value": new_val,
+                "reason": change_reason or "",
+            }, default=str),
+            formula_version=prev_formula.formula_version if prev_formula else None,
             actor=user,
         )
         _bump_table_version("TPUT_MAIN")
 
     get_tput_registry_maps.cache_clear()
-    return {"ok": True, "mode": new_mode}
+    return {
+        "ok": True,
+        "mode": new_mode,
+        "old_mode": old_mode,
+        "open_formula_editor": (new_mode == "FORMULA"),
+    }
 
 
 def add_dynamic_row(*, report_date: date, row_name: str, user: User) -> TableRow:

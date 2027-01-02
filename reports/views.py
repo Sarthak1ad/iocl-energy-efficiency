@@ -216,6 +216,8 @@ def cell_mode_switch_api(request):
         cell_id=(p.get("cell_id") or "").strip(),
         new_mode=(p.get("new_mode") or "").strip(),
         user=request.user,
+        confirmed=bool(p.get("confirmed", False)),
+        change_reason=(p.get("change_reason") or "").strip(),
     )
     return JsonResponse(res, status=200 if res.get("ok") else 400)
 
