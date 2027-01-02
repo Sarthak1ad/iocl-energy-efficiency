@@ -22,10 +22,9 @@ FORMULA_COL_LETTERS = {"H", "L", "O"}
 @lru_cache(maxsize=1)
 def _load_tput_workbook_spec() -> dict[str, Any]:
     """Load T'puts!A2:O21 from fast JSON cache (auto-refreshed if .xlsm changes)."""
-    if _CACHE_PATH.exists() and WORKBOOK_PATH.exists():
-        if _CACHE_PATH.stat().st_mtime >= WORKBOOK_PATH.stat().st_mtime:
-            with _CACHE_PATH.open("r", encoding="utf-8") as f:
-                return json.load(f)
+    if _CACHE_PATH.exists() and (not WORKBOOK_PATH.exists() or _CACHE_PATH.stat().st_mtime >= WORKBOOK_PATH.stat().st_mtime):
+        with _CACHE_PATH.open("r", encoding="utf-8") as f:
+            return json.load(f)
 
     wb_v = openpyxl.load_workbook(WORKBOOK_PATH, data_only=True, read_only=True)
     wb_f = openpyxl.load_workbook(WORKBOOK_PATH, data_only=False, read_only=True)

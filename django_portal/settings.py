@@ -76,6 +76,7 @@ DATABASES = {
         "OPTIONS": {
             "charset": "utf8mb4",
             "use_pure": True,
+            "ssl_disabled": _MYSQL_CFG["ssl_disabled"],
         },
     }
 }

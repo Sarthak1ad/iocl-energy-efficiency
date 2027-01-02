@@ -40,21 +40,10 @@ def _fmt_val(val: Any) -> str:
     return str(val)
 
 
-PROTECTED_MASTER_FIELDS = {
-    "PROCESS",
-    "PROCESS_TYPE",
-    "UNIT_CAP_BASIS",
-    "FEED_STREAMS",
-    "TAG",
-    "TAG_UOM",
-    "UOM",
-    "UOM_BASIS",
-}
+PROTECTED_MASTER_FIELDS: set[str] = set()
 
 
 def _eligible_modes_for_cell(field_id: str, has_tags: bool) -> list[str]:
-    if field_id in PROTECTED_MASTER_FIELDS:
-        return ["PROTECTED"]
     modes = ["MANUAL", "FORMULA", "PROTECTED"]
     if has_tags:
         modes.insert(2, "SOURCE")
@@ -373,13 +362,6 @@ def switch_cell_mode(
         if old_mode == new_mode:
             return {"ok": True, "mode": new_mode, "old_mode": old_mode, "open_formula_editor": False}
 
-        # Master-data / identifier cells cannot be switched out of PROTECTED
-        if reg.field_id in PROTECTED_MASTER_FIELDS and new_mode != "PROTECTED":
-            return {
-                "ok": False,
-                "error": f"Cell {cell_id} ({reg.column_name}) is protected master data and cannot be switched to {new_mode}.",
-            }
-
         # SOURCE mode requires at least one active tag mapping
         if new_mode == "SOURCE":
             has_tag = CellTagMapping.objects.filter(cell=reg, is_active=True).exists()
@@ -489,7 +471,7 @@ def add_dynamic_row(*, report_date: date, row_name: str, user: User) -> TableRow
             cid = f"TPUT_{row_code}_{col.field_id}"
             coord = f"{col.col_code}{next_num}" if len(col.col_code) <= 2 else cid[:16]
             is_first = col.col_code == "A"
-            mode = "PROTECTED" if is_first else col.default_mode
+            mode = "MANUAL" if is_first else col.default_mode
             reg = PortalCellRegistry.objects.create(
                 cell_id=cid,
                 sheet_id="TPUT",
