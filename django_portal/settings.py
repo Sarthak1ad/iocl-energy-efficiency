@@ -24,6 +24,8 @@ SESSION_COOKIE_NAME = "iocl_sessionid"
 SESSION_COOKIE_SAMESITE = "Lax"
 CSRF_COOKIE_SAMESITE = "Lax"
 SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_AGE = 28800  # 8 hours sliding window for active reporting sessions
+SESSION_SAVE_EVERY_REQUEST = True
 CSRF_USE_SESSIONS = True
 
 INSTALLED_APPS = [
@@ -79,9 +81,12 @@ DATABASES = {
         "PASSWORD": _MYSQL_CFG["password"],
         "HOST": _MYSQL_CFG["host"],
         "PORT": str(_MYSQL_CFG["port"]),
+        "CONN_MAX_AGE": 60,
+        "CONN_HEALTH_CHECKS": True,
         "OPTIONS": {
             "charset": "utf8mb4",
             "use_pure": True,
+            "connection_timeout": 10,
         },
     }
 }

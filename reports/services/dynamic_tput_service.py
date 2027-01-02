@@ -40,21 +40,7 @@ def _fmt_val(val: Any) -> str:
     return str(val)
 
 
-PROTECTED_MASTER_FIELDS = {
-    "PROCESS",
-    "PROCESS_TYPE",
-    "UNIT_CAP_BASIS",
-    "FEED_STREAMS",
-    "TAG",
-    "TAG_UOM",
-    "UOM",
-    "UOM_BASIS",
-}
-
-
 def _eligible_modes_for_cell(field_id: str, has_tags: bool) -> list[str]:
-    if field_id in PROTECTED_MASTER_FIELDS:
-        return ["PROTECTED"]
     modes = ["MANUAL", "FORMULA", "PROTECTED"]
     if has_tags:
         modes.insert(2, "SOURCE")
@@ -255,7 +241,7 @@ def get_dynamic_tput_table(report_date: date, include_hidden_cols: bool = False)
                 "source_last_ts": source_last_ts_by_cid.get(reg.cell_id) or "No readings in window",
                 "source_status": source_status_by_cid.get(reg.cell_id, "UNCONFIGURED"),
                 "source_window": f"{report_date - timedelta(days=1)} 07:00:00 to {report_date} 07:00:00",
-                "is_master_protected": reg.field_id in PROTECTED_MASTER_FIELDS,
+                "is_master_protected": False,
                 "eligible_modes": _eligible_modes_for_cell(reg.field_id, bool(c_tags)),
                 "is_editable": is_manual,
                 "is_formula_allowed": is_formula,
@@ -387,14 +373,6 @@ def switch_cell_mode(
             defaults={"cell_mode": "SOURCE" if reg.cell_type == "PHD" else reg.cell_type},
         )
         old_mode = dv.cell_mode
-
-        # Master-data / identifier cells cannot be switched out of PROTECTED
-        if reg.field_id in PROTECTED_MASTER_FIELDS and new_mode != "PROTECTED":
-            return {
-                "ok": False,
-                "error": f"Cell {cell_id} ({reg.column_name}) is protected master data and cannot be switched to {new_mode}.",
-            }
-
         if old_mode == new_mode:
             return {"ok": True, "mode": new_mode, "old_mode": old_mode, "open_formula_editor": False}
 
@@ -807,8 +785,6 @@ def _validate_source_tags_and_agg(
     reg = PortalCellRegistry.objects.filter(cell_id=cell_id).first()
     if not reg:
         return {"ok": False, "errors": [f"Cell '{cell_id}' not found."]}
-    if reg.field_id in PROTECTED_MASTER_FIELDS:
-        return {"ok": False, "errors": [f"Cell '{cell_id}' is protected master data and cannot use SOURCE mode."]}
 
     ph = ", ".join(["%s"] * len(tag_ids))
     tm_rows = fetch_all(

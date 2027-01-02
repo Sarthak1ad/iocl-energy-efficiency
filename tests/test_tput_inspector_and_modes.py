@@ -73,14 +73,25 @@ def test_mode_transitions_validation_and_history_preservation():
     assert r_no_tag.status_code == 400
     assert "tag mapping" in r_no_tag.json()["error"].lower()
 
-    # 3. Invalid: Master-data protected cell cannot switch out of PROTECTED
-    r_master = c_admin.post(
+    # 3. PROTECTED -> MANUAL on TPUT_R20_TAG requires confirmation; succeeds with confirmed=True, then restores PROTECTED
+    r_tag_unconf = c_admin.post(
         "/tput/cell/mode/",
-        data=json.dumps({"cell_id": "TPUT_R03_PROCESS", "new_mode": "MANUAL", "confirmed": True}),
+        data=json.dumps({"cell_id": "TPUT_R20_TAG", "new_mode": "MANUAL", "confirmed": False}),
         content_type="application/json",
     )
-    assert r_master.status_code == 400
-    assert "protected master data" in r_master.json()["error"].lower()
+    assert r_tag_unconf.status_code == 400
+    r_tag_ok = c_admin.post(
+        "/tput/cell/mode/",
+        data=json.dumps({"cell_id": "TPUT_R20_TAG", "new_mode": "MANUAL", "confirmed": True, "change_reason": "Unlock tag cell"}),
+        content_type="application/json",
+    )
+    assert r_tag_ok.status_code == 200 and r_tag_ok.json()["ok"]
+    r_tag_relock = c_admin.post(
+        "/tput/cell/mode/",
+        data=json.dumps({"cell_id": "TPUT_R20_TAG", "new_mode": "PROTECTED", "confirmed": True, "change_reason": "Relock tag cell"}),
+        content_type="application/json",
+    )
+    assert r_tag_relock.status_code == 200 and r_tag_relock.json()["ok"]
 
     # 4. Invalid: -> PROTECTED without confirmation must be rejected
     r_unconf = c_admin.post(

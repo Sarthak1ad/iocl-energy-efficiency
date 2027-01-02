@@ -115,11 +115,17 @@ def tput_save_view(request):
     return redirect("reports:tput")
 
 
-@login_required
 def tput_sync_state_api(request):
-    """Live synchronization endpoint returning current ReportingTable.data_version."""
+    """Live synchronization endpoint returning current ReportingTable.data_version and auth status."""
+    if not request.user.is_authenticated:
+        return JsonResponse({"ok": False, "session_expired": True}, status=401)
     tbl = ReportingTable.objects.filter(table_id="TPUT_MAIN").first()
-    return JsonResponse({"data_version": tbl.data_version if tbl else 1})
+    return JsonResponse({
+        "ok": True,
+        "data_version": tbl.data_version if tbl else 1,
+        "is_admin": is_portal_admin(request.user),
+        "username": request.user.username,
+    })
 
 
 @login_required
