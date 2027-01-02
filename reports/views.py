@@ -29,7 +29,10 @@ from reports.services.dynamic_tput_service import (
     add_dynamic_row,
     create_tag_in_master,
     get_dynamic_tput_table,
+    preview_source_configuration,
     save_dynamic_manual_cells,
+    save_source_configuration,
+    search_active_phd_tags,
     soft_delete_dynamic_column,
     soft_delete_dynamic_row,
     switch_cell_mode,
@@ -104,7 +107,23 @@ def tput_save_view(request):
     res = save_dynamic_manual_cells(report_date=DEFAULT_REPORT_DATE, updates=updates, user=request.user)
     if res.get("conflict"):
         messages.error(request, res["error"])
-        return HttpResponse(res["error"], status=409)
+        table_data = get_dynamic_tput_table(DEFAULT_REPORT_DATE, include_hidden_cols=False)
+        all_columns = list(TableColumn.objects.filter(table=table_data["table"], is_active=True).select_related("measurement", "unit").order_by("display_order", "column_id"))
+        return render(
+            request,
+            "reports/tput.html",
+            {
+                "is_admin": True,
+                "report_date": DEFAULT_REPORT_DATE,
+                "table_data": table_data,
+                "all_columns": all_columns,
+                "measurements": list(MeasurementMaster.objects.filter(is_active=True)),
+                "active_units": list(MeasurementUnit.objects.filter(is_active=True).select_related("measurement")),
+                "active_tags": fetch_all("SELECT tag_id, tag_name, description FROM tag_master WHERE is_active = 1 ORDER BY tag_name"),
+                "active_nav": "tput",
+            },
+            status=409,
+        )
     if res.get("count"):
         messages.success(request, f"Saved {res['count']} cell change(s) in MySQL.")
     else:
@@ -112,11 +131,17 @@ def tput_save_view(request):
     return redirect("reports:tput")
 
 
-@login_required
 def tput_sync_state_api(request):
-    """Live synchronization endpoint returning current ReportingTable.data_version."""
+    """Live synchronization endpoint returning current ReportingTable.data_version and auth status."""
+    if not request.user.is_authenticated:
+        return JsonResponse({"ok": False, "session_expired": True}, status=401)
     tbl = ReportingTable.objects.filter(table_id="TPUT_MAIN").first()
-    return JsonResponse({"data_version": tbl.data_version if tbl else 1})
+    return JsonResponse({
+        "ok": True,
+        "data_version": tbl.data_version if tbl else 1,
+        "is_admin": is_portal_admin(request.user),
+        "username": request.user.username,
+    })
 
 
 @login_required
@@ -275,6 +300,60 @@ def cell_tag_mapping_api(request):
         for m in CellTagMapping.objects.filter(cell=reg, is_active=True).order_by("sequence_order", "mapping_id")
     ]
     return JsonResponse({"ok": True, "tags": tags})
+
+
+@login_required
+def tag_master_search_api(request):
+    if not is_portal_admin(request.user):
+        return JsonResponse({"ok": False, "error": "Forbidden"}, status=403)
+    q = (request.GET.get("q") or "").strip()
+    return JsonResponse({"ok": True, "results": search_active_phd_tags(q, limit=40)})
+
+
+@login_required
+def cell_source_preview_api(request):
+    if not is_portal_admin(request.user):
+        return JsonResponse({"ok": False, "error": "Forbidden"}, status=403)
+    if request.method != "POST":
+        return JsonResponse({"ok": False, "error": "POST required"}, status=405)
+    p = json.loads(request.body.decode("utf-8"))
+    raw_ids = p.get("tag_ids") or []
+    try:
+        tag_ids = [int(x) for x in raw_ids]
+    except (TypeError, ValueError):
+        return JsonResponse({"ok": False, "valid": False, "errors": ["Invalid tag IDs."]}, status=400)
+    res = preview_source_configuration(
+        report_date=DEFAULT_REPORT_DATE,
+        cell_id=(p.get("cell_id") or "").strip(),
+        source_system=(p.get("source_system") or "PHD").strip(),
+        tag_ids=tag_ids,
+        aggregation=(p.get("aggregation") or "AVG").strip(),
+    )
+    return JsonResponse(res, status=200 if res.get("ok") else 400)
+
+
+@login_required
+def cell_source_save_api(request):
+    if not is_portal_admin(request.user):
+        return JsonResponse({"ok": False, "error": "Forbidden"}, status=403)
+    if request.method != "POST":
+        return JsonResponse({"ok": False, "error": "POST required"}, status=405)
+    p = json.loads(request.body.decode("utf-8"))
+    raw_ids = p.get("tag_ids") or []
+    try:
+        tag_ids = [int(x) for x in raw_ids]
+    except (TypeError, ValueError):
+        return JsonResponse({"ok": False, "errors": ["Invalid tag IDs."]}, status=400)
+    res = save_source_configuration(
+        report_date=DEFAULT_REPORT_DATE,
+        cell_id=(p.get("cell_id") or "").strip(),
+        source_system=(p.get("source_system") or "PHD").strip(),
+        tag_ids=tag_ids,
+        aggregation=(p.get("aggregation") or "AVG").strip(),
+        change_reason=(p.get("change_reason") or "").strip(),
+        user=request.user,
+    )
+    return JsonResponse(res, status=200 if res.get("ok") else 400)
 
 
 def _get_dynamic_base_cells(report_date: date) -> dict:
